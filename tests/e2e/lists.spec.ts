@@ -1,6 +1,13 @@
 import { test, expect } from "@playwright/test";
+import { clearAllTasks } from "./helpers/clean";
+import { waitForHydration } from "./helpers/hydration";
 
 test.describe("Lists E2E", () => {
+  // Only the first 4 tasks of a column show; leftovers would hide the task a test just added.
+  test.beforeEach(async ({ request }) => {
+    await clearAllTasks(request);
+  });
+
   test("creates list from suggestion, adds item, and plans for today", async ({
     page,
     isMobile,
@@ -8,6 +15,7 @@ test.describe("Lists E2E", () => {
     test.skip(isMobile, "Desktop test");
 
     await page.goto("/");
+    await waitForHydration(page);
     await page.waitForLoadState("networkidle");
 
     const existingCard = page.locator("section.lcard", {

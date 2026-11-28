@@ -2,6 +2,7 @@ import React from "react";
 import { requireOwner } from "@/lib/auth";
 import { listTrackers, getTracker } from "@/lib/services/trackers";
 import { TrackersClient } from "@/components/trackers/TrackersClient";
+import { HydrationMark } from "@/components/shell/HydrationMark";
 
 export default async function TrackersPage({
   searchParams,
@@ -29,10 +30,13 @@ export default async function TrackersPage({
   }
 
   return (
-    <TrackersClient
-      initialTrackers={allTrackers}
-      initialDetail={initialDetail}
-      selectedId={targetId}
-    />
+    <>
+      <HydrationMark />
+      <TrackersClient
+        initialTrackers={allTrackers}
+        initialDetail={initialDetail}
+        selectedId={targetId}
+      />
+    </>
   );
 }

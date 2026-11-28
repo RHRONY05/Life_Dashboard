@@ -1,16 +1,13 @@
-import { test, expect, type Page } from "@playwright/test";
-
-// SSR renders the inputs before React hydrates. Text typed in that gap is wiped
-// when hydration resets the controlled input, and the Enter key is never handled.
-// WebKit (slower hydration) hits the gap; wait until React has attached to the input.
-async function waitForHydration(page: Page) {
-  await page.waitForFunction(() => {
-    const el = document.querySelector('input[placeholder="Add a task…"]');
-    return !!el && Object.keys(el).some((k) => k.startsWith("__reactProps"));
-  });
-}
+import { test, expect } from "@playwright/test";
+import { clearAllTasks } from "./helpers/clean";
+import { waitForHydration } from "./helpers/hydration";
 
 test.describe("Today Board E2E", () => {
+  // Only the first 4 tasks of a column show; leftovers would hide the task a test just added.
+  test.beforeEach(async ({ request }) => {
+    await clearAllTasks(request);
+  });
+
   test("desktop board loads columns, adds task, ticks done, and moves to tomorrow", async ({
     page,
     isMobile,
@@ -68,6 +65,39 @@ test.describe("Today Board E2E", () => {
       // Toast appears
       await expect(page.getByText("Moved to Tomorrow")).toBeVisible();
     }
+  });
+
+  test("text typed before React hydrates survives hydration", async ({ page, isMobile }) => {
+    test.skip(isMobile, "Desktop only test");
+
+    // Hold every script back so the page is server-rendered HTML only, type, then release.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await page.route(/\/_next\/static\/.*\.js/, async (route) => {
+      await gate;
+      await route.continue();
+    });
+
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    const input = page.getByPlaceholder("Add a task…").first();
+    const title = `Typed early ${Date.now()}`;
+    await input.fill(title);
+    await expect(page.locator("html")).not.toHaveAttribute("data-hydrated", "1");
+
+    release();
+    await waitForHydration(page);
+
+    // The text must still be there AND be known to React: Enter adds the task.
+    await expect(input).toHaveValue(title);
+    const created = page.waitForResponse(
+      (res) =>
+        res.url().endsWith("/api/tasks") &&
+        res.request().method() === "POST" &&
+        (res.request().postData() ?? "").includes(title)
+    );
+    await input.press("Enter");
+    expect((await created).ok()).toBe(true);
+    await expect(input).toHaveValue("");
   });
 
   test("three-dot dropdown menu opens anchored directly below the trigger", async ({

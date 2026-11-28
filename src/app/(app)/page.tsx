@@ -10,6 +10,7 @@ import { listRenewals } from "@/lib/services/renewals";
 import { listLinks } from "@/lib/services/links";
 import { todayIn } from "@/lib/domain/dates";
 import { TodayBoard } from "@/components/today/TodayBoard";
+import { HydrationMark } from "@/components/shell/HydrationMark";
 
 const APP_TIMEZONE = process.env.APP_TIMEZONE || "Asia/Dhaka";
 
@@ -42,6 +43,7 @@ export default async function TodayPage() {
 
   return (
     <div className="page max-w-[1440px] mx-auto p-3 sm:p-4 md:p-8">
+      <HydrationMark />
       <div className="page-head hidden md:flex items-center gap-3 mb-6">
         <h1 className="text-xl md:text-2xl font-display font-extrabold tracking-tight">
           TODAY

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { forwardRef, useRef, useImperativeHandle, useState } from "react";
+import React, { forwardRef, useEffect, useRef, useImperativeHandle, useState } from "react";
 import { Plus } from "lucide-react";
 import { Kbd } from "@/components/ui/Kbd";
 
@@ -30,6 +30,13 @@ export const TaskInput = forwardRef<HTMLInputElement, TaskInputProps>(
     const internalInputRef = useRef<HTMLInputElement>(null);
 
     useImperativeHandle(ref, () => internalInputRef.current as HTMLInputElement);
+
+    // Text typed between first paint and hydration lives only in the DOM; the controlled
+    // input would reset it to "". Adopt it into state once on mount.
+    useEffect(() => {
+      const typed = internalInputRef.current?.value;
+      if (typed) setTitle((current) => current || typed);
+    }, []);
 
     const handleSubmit = async (e?: React.FormEvent | React.MouseEvent) => {
       if (e) e.preventDefault();

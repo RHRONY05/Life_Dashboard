@@ -4,7 +4,7 @@ Four layers plus an MCP client check. All must be green before a task is ticked 
 
 | Layer | Tool | Command | What it covers |
 |---|---|---|---|
-| Unit | Vitest (+ `fast-check`) | `npm run test` | Pure logic in `src/lib/domain/` (07: dates, board, money, renewals, trackers, audit, keys), Zod schemas, property-based invariants (`tests/unit/properties.test.ts`), Asia/Dhaka boundary/timezone cases (`tests/unit/boundaries.test.ts`), and mutation-kill regression tests (`tests/unit/mutation-kills.test.ts`). |
+| Unit | Vitest (+ `fast-check`) | `npm run test` | Pure logic in `src/lib/domain/` (07: dates, board, money, renewals, trackers, audit, keys), Zod schemas, property-based invariants (`tests/unit/properties.test.ts`), Asia/Dhaka boundary/timezone cases (`tests/unit/boundaries.test.ts`), mutation-kill regression tests (`tests/unit/mutation-kills.test.ts`) and contract tests for audit, renewals and tracker parsing (`audit-contract`, `renewals-contract`, `trackers-parse`). |
 | Mutation | Stryker (`@stryker-mutator/core` + `@stryker-mutator/vitest-runner`) | `npm run test:mutation` | Mutates pure logic in `src/lib/domain/**/*.ts` and runs the Vitest unit suite (`vitest.config.ts`, excluding `*.int.test.ts` and `tests/e2e/**`). Writes clear-text summary plus HTML/JSON reports to `reports/mutation/` (git-ignored). |
 | Integration | Vitest (`*.int.test.ts`, `vitest.int.config.ts`) | `npm run test:int` | Services and route handlers against the real Supabase project as the **e2e user**, for both owner context and agent context. Email mocked. |
 | End-to-end | Playwright | `npm run test:e2e` | Browser flows on `desktop`, `mobile`, `firefox`, and `webkit` projects, plus the `api` project (MCP over HTTP with the official SDK client). |
@@ -38,10 +38,14 @@ Four layers plus an MCP client check. All must be green before a task is ticked 
 ## E2E specs (Playwright)
 Projects: `setup` (logs in once), `desktop` (1440×900, Chromium), `mobile` (390×844, touch, `isMobile`), `firefox` (1440×900, Desktop Firefox, `smoke.spec.ts` + `today.spec.ts` only), `webkit` (1440×900, Desktop Safari, `smoke.spec.ts` + `today.spec.ts` only), `api` (no browser; MCP).
 
+**Hydration signal (V16c).** SSR sends finished HTML, so inputs are on screen before React attaches handlers; typing in that gap is a race (it made `today.spec.ts` flaky on WebKit). Each `(app)` page renders `<HydrationMark />` (`src/components/shell/HydrationMark.tsx`) inside its own content (not in the root layout: every route has a `loading.tsx` Suspense boundary that hydrates after the layout), which sets `html[data-hydrated="1"]` after mount. Specs that type or click straight after `goto` call `waitForHydration(page)` from `tests/e2e/helpers/hydration.ts`; nothing may read React internals (`__reactProps`) or use fixed sleeps for this. The attribute stays set during client-side navigation, so use it after a full page load. The Settings page does not render it yet.
+
+**Clean board (V16c).** The e2e user's data persists between runs and specs, and Today and each list card show only their first 4 tasks, so a task added by a test can hide behind "See more". `today.spec.ts` and `lists.spec.ts` call `clearAllTasks(request)` (`tests/e2e/helpers/clean.ts`, owner routes only) in `beforeEach`.
+
 | Spec | Flow |
 |---|---|
 | `auth.spec.ts` | logged out → `/login`; wrong password → banner; correct → Today; log out. |
-| `today.spec.ts` | add 2 tasks to Today + 1 to Tomorrow (Enter) → visible with "0 of 2 done"; tick one → struck through, "1 of 2 done"; move the open one to Tomorrow → Undo toast → Undo → back; delete with confirm. Seeded (via helper) yesterday task + older task → "Older unfinished · 1" → "Move all unfinished to today (2)" → both in Today. Mobile: DaySwitcher shows one day at a time. |
+| `today.spec.ts` | add 2 tasks to Today + 1 to Tomorrow (Enter) → visible with "0 of 2 done"; tick one → struck through, "1 of 2 done"; move the open one to Tomorrow → Undo toast → Undo → back; delete with confirm. Seeded (via helper) yesterday task + older task → "Older unfinished · 1" → "Move all unfinished to today (2)" → both in Today. Mobile: DaySwitcher shows one day at a time. **V16c:** with all scripts held back, text typed into the Today input before hydration survives it and Enter still adds the task. |
 | `lists.spec.ts` | empty state → click the "To do later" suggestion → list appears; add "Learn Docker networking" → tick → under "Done · 1" → Clear done; create "This week" → add an item → "Plan for today" → it appears in Today and leaves the list; a Today task → "Move to list → To do later"; rename, reorder (`Alt+↓`), delete with confirm. Mobile: the "Lists" segment shows the same. |
 | `canvas.spec.ts` | Scratch: paste `tests/fixtures/ai-chat.html` (synthetic `paste` event with a `DataTransfer`) → h2, list, code block and table appear with no inline colours; paste `## Plan\n- a\n- b` as plain text → heading + list; paste a 3024×1964 PNG → image rendered 1600 px wide (IndexedDB entry is `image/webp`, ≤ 1 MB); reload → all still there; no network request contains the pasted text; **Copy as Markdown** (clipboard permission) → matches the expected Markdown; Clear → Undo → back; a second tab → "Scratch is open in another tab" → Use here. Notes (V3b): Save as note → top of the list with its title; open → the image loads through `/api/notes/images/…`; edit title and body → reload → kept; edit in two tabs → conflict banner → Keep mine; delete with confirm. Mobile: the Scratch · Notes segment, toolbar scrolls sideways, Copy in the header. **v2 (V3c–V3d):** type for 10 s without stopping while every `PATCH /api/notes/*` is delayed 1.5 s (`page.route`) → no conflict line or banner ever appears, and after reload the text is all there; copy a bullet holding `docker run … ghcr.io/hkuds/deeptutor:latest` with `Ctrl+C`, paste into a `<textarea>` → exactly the command; typing `ghcr.io/x:latest ` doesn't create a link, `https://nextjs.org ` does; New page → New sub-page → breadcrumb "Untitled › Untitled"; open 3 pages → 4 tabs, reload → same tabs and active tab, `Alt+1` → Scratch, `Alt+W` closes; fold an H2 → its list hides, reload → still folded, Copy as Markdown still has the list; pin a page → it shows under Pinned; an agent-style edit made through the service while the page is open and idle → the page updates within 60 s (fake the timer) with the toast; with unsaved typing → the conflict line, Keep mine wins; Undo on "Edited by …" restores. Mobile: Scratch · Pages, tree rows, the tab switcher in the header. |
 | `trackers.spec.ts` | create "NeetCode 150 (test)" with the 07 §5 paste text → 3 items, 2 groups, "0 / 3"; tick one → "1 / 3"; "Add to today" on another → it appears on Today with the tracker chip; ticking it on Today → done in the tracker. |
@@ -87,22 +91,22 @@ Configured in `stryker.config.json` with `@stryker-mutator/vitest-runner` (`perT
 - **HTML report:** `reports/mutation/mutation.html` (git-ignored under `/reports`).
 
 ### Mutation scores (`src/lib/domain/**/*.ts`)
-Scores before and after adding `tests/unit/mutation-kills.test.ts` targeting the 3 critical money & date modules (`dates.ts`, `spending.ts`, `money.ts`):
+Scores before and after adding `tests/unit/mutation-kills.test.ts` (money & date modules, V16) and the V16c contract tests for `audit.ts`, `renewals.ts` and `trackers.ts` (`audit-contract.test.ts`, `renewals-contract.test.ts`, `trackers-parse.test.ts`):
 
 | File | Mutants | Before | After | Killed (+Timeout) | Survived | No cov | Notes |
 |---|---:|---:|---:|---:|---:|---:|---|
 | `dates.ts` | 97 | 68.04% | **83.51%** | 81 | 16 | 0 | All 16 remaining are equivalent (`L69` fast-path guard redundant with `Date.UTC` round-trip; `L72–74` mutually redundant for years `>= 0100`). |
 | `spending.ts` | 146 | 67.81% | **99.32%** | 145 | 1 | 0 | 1 equivalent TS null-narrowing guard (`budget !== null` in `L159`, since `null > 0` is `false` in JS). |
-| `money.ts` | 521 | 71.79% | **93.28%** | 486 | 21 | 14 | All 35 remaining are equivalent or unreachable dead code (`L354–358` shadowed by `L352`; `L366`/`L450` duplicate `no_amount` guards; zero-addition no-ops; redundant `.trim()`). |
+| `money.ts` | 514 | 71.79% | **96.69%** | 497 | 17 | 0 | V16c removed only the truly dead second `terms.length === 0` `no_amount` guard in `parseIouText`; the `- ` / `-digit` branch after the separator regex is reachable (`Rahim = - -500`) and is pinned by `iou-leading-dash.test.ts`. The rest are equivalent (zero-addition no-ops, redundant `.trim()`). |
 | `csv.ts` | 51 | 100.00% | 100.00% | 51 | 0 | 0 | Full kill rate via `csv.test.ts` + `properties.test.ts`. |
 | `keys.ts` | 118 | 91.53% | 91.53% | 108 | 10 | 0 | — |
 | `board.ts` | 127 | 88.19% | 88.19% | 112 | 8 | 7 | — |
 | `like.ts` | 23 | 86.96% | 86.96% | 20 | 2 | 1 | — |
-| `renewals.ts` | 311 | 75.24% | 75.24% | 234 | 69 | 8 | — |
-| `trackers.ts` | 78 | 74.36% | 74.36% | 58 | 20 | 0 | — |
+| `renewals.ts` | 311 | 75.24% | **92.28%** | 287 | 21 | 3 | V16c `renewals-contract.test.ts`: state/label/action-line/next-date/totals/stage boundaries and the exact digest email, and the year rule (the year shows only when the date is not in the year of `today`). Survivors: equivalent guards (`!renewsOn` vs `days === null`), `Math.round` on whole numbers, error-class defaults. |
+| `trackers.ts` | 78 | 74.36% | **92.31%** | 72 | 6 | 0 | V16c `trackers-parse.test.ts`. Survivors are equivalent: `.trim()` repeated on an already-trimmed line, and the `!content` guard, which cannot be reached because the line is trimmed first. |
 | `canvas.ts` | 604 | 54.64% | 54.64% | 330 (329 + 1 timeout) | 195 | 79 | — |
-| `audit.ts` | 392 | 29.08% | 29.08% | 114 | 46 | 232 | — |
-| **All files** | **2,468** | **63.45%** | **70.46%** | **1,739** | **388** | **341** | Covered score: `74.75%` → `81.76%`. |
+| `audit.ts` | 640 | 33.75% (29.08% in the earlier 392-mutant run) | **98.91%** | 633 | 6 | 1 | V16c `audit-contract.test.ts` pins every `sanitiseArgs` boundary and every `summarise` row incl. fallbacks, batch and V13 tools. Survivors: `Buffer.byteLength(json, "")` (utf8 is the default), the `typeof args === "object"` guard in the collapse branch (a primitive can never exceed 2048 bytes), and the initial `let text = ""`. |
+| **All files** | **2,709** | **63.45%** | **86.2%** | **2,336** | **282** | **91** | Derived from the per-file re-runs above, not a new full run (covered score ≈ 89.2%). Re-run `npm run test:mutation` for the exact figure. |
 
 ## Scripts in package.json
 `test`, `test:unit`, `test:mutation`, `test:int`, `test:e2e`, `test:all` (= typecheck + lint + test + test:int + test:e2e).

@@ -74,13 +74,14 @@ export function dueLabel(daysLeft: number | null, renewsOn: string | null): stri
   return `${d} ${monthName} ${y}`;
 }
 
-function formatDayMonth(renewsOn: string): string {
+function formatDayMonth(renewsOn: string, today: string): string {
   const [y, m, d] = renewsOn.split("-").map(Number);
   const dateObj = new Date(Date.UTC(y, m - 1, d));
   const weekday = WEEKDAY_NAMES[dateObj.getUTCDay()];
   const month = MONTH_NAMES[m - 1];
-  const currentYear = 2026; // Reference baseline year
-  if (y > currentYear) {
+  const currentYear = Number(today.slice(0, 4));
+  // The year is shown only when the date is not in the current year (06-UI)
+  if (y !== currentYear) {
     return `${weekday} ${d} ${month} ${y}`;
   }
   return `${weekday} ${d} ${month}`;
@@ -100,16 +101,19 @@ function formatCost(amount: number | null, currency: RenewalCurrency = "BDT"): s
  * autoRenew: "Renews Thu 12 Nov · charges $20.00"
  * not autoRenew: "Ends Thu 12 Nov" (amount=0: "Ends Thu 12 Nov · free", amount=null: no price)
  */
-export function actionLine(renewal: {
-  autoRenew: boolean;
-  renewsOn: string | null;
-  amount: number | null;
-  currency?: RenewalCurrency;
-  cycle?: RenewalCycle;
-  notes?: string | null;
-}): string {
+export function actionLine(
+  renewal: {
+    autoRenew: boolean;
+    renewsOn: string | null;
+    amount: number | null;
+    currency?: RenewalCurrency;
+    cycle?: RenewalCycle;
+    notes?: string | null;
+  },
+  today: string
+): string {
   if (!renewal.renewsOn) return "";
-  const dateStr = formatDayMonth(renewal.renewsOn);
+  const dateStr = formatDayMonth(renewal.renewsOn, today);
   const currency = renewal.currency ?? "BDT";
 
   if (renewal.autoRenew) {

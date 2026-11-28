@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { waitForHydration } from "./helpers/hydration";
 
 test.describe("Money (IOUs) E2E", () => {
   test.beforeEach(async ({ request }) => {
@@ -40,6 +41,7 @@ test.describe("Money (IOUs) E2E", () => {
     test.skip(isMobile, "Desktop test");
 
     await page.goto("/money?tab=ious");
+    await waitForHydration(page);
     await page.waitForLoadState("networkidle");
 
     // 1. Add entry "Rahim · I lent · 500"
@@ -89,6 +91,7 @@ test.describe("Money (IOUs) E2E", () => {
     test.skip(isMobile, "Desktop test");
 
     await page.goto("/money?tab=ious");
+    await waitForHydration(page);
     await page.waitForLoadState("networkidle");
 
     // 1. Initial entry: Humayen · I lent · 2200
@@ -162,6 +165,7 @@ test.describe("Money (IOUs) E2E", () => {
     test.skip(!isMobile, "Mobile test");
 
     await page.goto("/money?tab=ious");
+    await waitForHydration(page);
     await page.waitForLoadState("networkidle");
 
     await page.getByRole("button", { name: "Add entry" }).first().click();
@@ -188,6 +192,7 @@ test.describe("Money (IOUs) E2E", () => {
     test.skip(isMobile, "Desktop test");
 
     await page.goto("/money?tab=topay");
+    await waitForHydration(page);
     await page.waitForLoadState("networkidle");
 
     // 1. Add "Mahfil LED lights" ৳500
@@ -224,6 +229,7 @@ test.describe("Money (IOUs) E2E", () => {
 
     // 5. Check Today rail line
     await page.goto("/");
+    await waitForHydration(page);
     await page.waitForLoadState("networkidle");
     const railLink = page.locator("a[href='/money?tab=topay']");
     await expect(railLink).toBeVisible();
@@ -232,6 +238,7 @@ test.describe("Money (IOUs) E2E", () => {
 
     // 6. Return to To pay and mark Home paid
     await page.goto("/money?tab=topay");
+    await waitForHydration(page);
     await page.waitForLoadState("networkidle");
 
     const homeRow = page.locator(".todo", { hasText: "Home" }).first();
@@ -243,6 +250,7 @@ test.describe("Money (IOUs) E2E", () => {
 
     // In Spending, ৳3,000 appears
     await page.goto("/money");
+    await waitForHydration(page);
     await page.waitForLoadState("networkidle");
     await expect(page.locator(".tiles")).toContainText("3,000");
 

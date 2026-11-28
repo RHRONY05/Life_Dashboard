@@ -90,7 +90,7 @@ export function mapRenewalRow(row: RawRenewalRow, today: string): RenewalDto {
       currency: row.currency,
       cycle: row.cycle,
       notes: row.notes,
-    }),
+    }, today),
   };
 }
 
