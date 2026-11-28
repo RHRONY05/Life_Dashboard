@@ -257,7 +257,9 @@ Tools in `src/lib/agent/tools.ts` are touched by V11–V14, so those run one at 
 
 - [ ] **V16c Small follow-ups found during M6**
   - Today input: text typed before React hydrates is dropped (a few hundred ms after first paint). Keep the typed value on hydration (e.g. read the DOM value on mount) or show the input disabled until hydrated.
-  - Replace the e2e `waitForHydration` check on React's internal `__reactProps` key with a stable app signal (e.g. `data-hydrated` on the shell after mount).
+  - Mutation score of `src/lib/domain/audit.ts` is 29% (232 mutants not even covered): add tests for `sanitiseArgs` and `summarise`, since they keep secrets out of the Activity log. Also raise renewals.ts (75%) and trackers.ts (74%).
+  - Remove dead code in `parseIouText` found by Stryker (money.ts unreachable `- ` branch and duplicate `no_amount` guard), keeping behaviour identical.
+  - Replace the e2e `waitForHydration` check on React's internal `__reactProps` key with a stable app signal (e.g. `data-hydrated` on the shell after mount). WebKit still fails the 2 Today tests in the full run (2026-11-28) even with the helper: find the remaining race.
 
 - [ ] **V17 Final** — lead
   - `npm run test:all` + new suites green; production deploy; prod MCP check with a temporary e2e-user key (then revoke); Lighthouse on prod; PROGRESS.md + milestone report `docs/milestones/M6.md`; message to Rony: what changed, how to give Muse delete, how to explain each test type.
