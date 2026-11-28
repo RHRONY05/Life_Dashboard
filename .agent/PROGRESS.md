@@ -43,7 +43,7 @@ Things only the human can do. Agents add to this list; the human ticks them.
 | GitHub repo | `RHRONY05/Life_Dashboard` (private) |
 | Supabase project | `vocab` · ref `vnadntttnwylvarcqwhe` · ap-southeast-1 · shared with the Vocab app |
 | Owner / e2e user ids | Owner: `7e8be51c-2337-4746-a7be-9caaa9ce9223` · E2E: `dc69c1f3-8c23-41c5-841b-9b05a2dceb20` |
-| Vercel project / URL | `life-dashboard` · `https://life-rony.vercel.app` & `https://life.rhrony05.me` |
+| Vercel project / URL | `life-dashboard` · `https://life-rony.vercel.app` & `https://dashboard.rhrony05.me` |
 | MCP packages (versions) | `mcp-handler` 2.3.0 · `@modelcontextprotocol/server` 2.4.0 · `@modelcontextprotocol/sdk` 1.32.2 |
 | Canvas packages | TipTap v3 (3.32.2) · `idb` 8.0.4 |
 | Node / npm | Node v20.19.2 · npm 10.8.2 |

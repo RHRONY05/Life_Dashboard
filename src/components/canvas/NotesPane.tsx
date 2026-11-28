@@ -209,27 +209,19 @@ export function NotesPane({
     return (
       <React.Fragment key={node.id}>
         <div
-          role="button"
-          tabIndex={0}
           data-note-id={node.id}
           style={{ "--lvl": node.depth - 1 } as React.CSSProperties}
           onClick={() => onSelectNote(node.id)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              onSelectNote(node.id);
-            }
-          }}
           className={clsx(
             "trow cursor-pointer transition-colors select-none group",
             isActive && "on"
           )}
-          aria-current={isActive ? "page" : undefined}
         >
           {hasChildren ? (
             <button
               type="button"
               className="chev cursor-pointer"
+              aria-expanded={isExpanded}
               aria-label={isExpanded ? "Collapse" : "Expand"}
               onClick={(e) => {
                 e.stopPropagation();
@@ -243,17 +235,27 @@ export function NotesPane({
               )}
             </button>
           ) : (
-            <span className="chev none" />
+            <span className="chev none" aria-hidden="true" />
           )}
 
-          <span className="t">{node.title}</span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectNote(node.id);
+            }}
+            className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer h-full"
+            aria-current={isActive ? "page" : undefined}
+          >
+            <span className="t">{node.title}</span>
 
-          {node.createdBy && node.createdBy !== "owner" && (
-            <span className="badge b-agent text-[10px] flex items-center gap-1">
-              <Bot className="w-3 h-3" />
-              {node.createdBy}
-            </span>
-          )}
+            {node.createdBy && node.createdBy !== "owner" && (
+              <span className="badge b-agent text-[10px] flex items-center gap-1 flex-none">
+                <Bot className="w-3 h-3" />
+                {node.createdBy}
+              </span>
+            )}
+          </button>
 
           <div
             className="acts flex items-center gap-1"
@@ -265,10 +267,7 @@ export function NotesPane({
                 className="w-6 h-6 grid place-items-center rounded hover:bg-surface-2 text-ink-2 cursor-pointer"
                 title="New sub-page"
                 aria-label="New sub-page"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onNewPage(node.id);
-                }}
+                onClick={() => onNewPage(node.id)}
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -281,7 +280,6 @@ export function NotesPane({
                   className="w-6 h-6 grid place-items-center rounded hover:bg-surface-2 text-ink-2 cursor-pointer"
                   title="More actions"
                   aria-label="More actions"
-                  onClick={(e) => e.stopPropagation()}
                 >
                   <MoreHorizontal className="w-3.5 h-3.5" />
                 </button>
@@ -398,25 +396,26 @@ export function NotesPane({
                 return (
                   <div
                     key={n.id}
-                    role="button"
-                    tabIndex={0}
                     style={{ "--lvl": 0 } as React.CSSProperties}
                     onClick={() => onSelectNote(n.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        onSelectNote(n.id);
-                      }
-                    }}
                     className={clsx(
                       "trow cursor-pointer transition-colors select-none group",
                       isActive && "on"
                     )}
-                    aria-current={isActive ? "page" : undefined}
                   >
-                    <span className="chev none" />
-                    <Pin className="pin w-3.5 h-3.5 text-ink-3 flex-none" />
-                    <span className="t">{n.title}</span>
+                    <span className="chev none" aria-hidden="true" />
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectNote(n.id);
+                      }}
+                      className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer h-full"
+                      aria-current={isActive ? "page" : undefined}
+                    >
+                      <Pin className="pin w-3.5 h-3.5 text-ink-3 flex-none" />
+                      <span className="t">{n.title}</span>
+                    </button>
 
                     <div
                       className="acts flex items-center gap-1"
@@ -427,10 +426,7 @@ export function NotesPane({
                         className="w-6 h-6 grid place-items-center rounded hover:bg-surface-2 text-ink-2 cursor-pointer"
                         title="Unpin"
                         aria-label="Unpin"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onPinToggle(n.id, false);
-                        }}
+                        onClick={() => onPinToggle(n.id, false)}
                       >
                         <PinOff className="w-3.5 h-3.5" />
                       </button>
@@ -443,7 +439,6 @@ export function NotesPane({
                               className="w-6 h-6 grid place-items-center rounded hover:bg-surface-2 text-ink-2 cursor-pointer"
                               title="More actions"
                               aria-label="More actions"
-                              onClick={(e) => e.stopPropagation()}
                             >
                               <MoreHorizontal className="w-3.5 h-3.5" />
                             </button>

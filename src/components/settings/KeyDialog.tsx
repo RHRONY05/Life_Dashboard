@@ -78,7 +78,7 @@ export function KeyDialog({ open, onClose, onCreated }: KeyDialogProps) {
   const appUrl =
     typeof window !== "undefined"
       ? window.location.origin
-      : "https://life.rhrony05.me";
+      : "https://dashboard.rhrony05.me";
 
   function resetForm() {
     setName("");

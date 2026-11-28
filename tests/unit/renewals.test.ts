@@ -251,7 +251,7 @@ describe("domain/renewals", () => {
         },
       ];
 
-      const digest = buildDigestEmail(items, "https://life.rhrony05.me");
+      const digest = buildDigestEmail(items, "https://dashboard.rhrony05.me");
       expect(digest.subject).toBe("Life Dashboard: 4 renewal(s) need attention");
       expect(digest.count).toBe(4);
       expect(digest.text).toContain("Overdue:");
@@ -260,12 +260,12 @@ describe("domain/renewals", () => {
       expect(digest.text).toContain("Coming up:");
       expect(digest.text).toContain("Mobile internet pack — 1 day overdue — Ends Sun 1 Nov");
       expect(digest.text).toContain("ChatGPT Plus — Today — Renews Mon 2 Nov · charges $20.00");
-      expect(digest.text).toContain("Open renewals: https://life.rhrony05.me/renewals");
-      expect(digest.html).toContain("https://life.rhrony05.me/renewals");
+      expect(digest.text).toContain("Open renewals: https://dashboard.rhrony05.me/renewals");
+      expect(digest.html).toContain("https://dashboard.rhrony05.me/renewals");
     });
 
     it("returns empty for 0 items", () => {
-      const digest = buildDigestEmail([], "https://life.rhrony05.me");
+      const digest = buildDigestEmail([], "https://dashboard.rhrony05.me");
       expect(digest.count).toBe(0);
       expect(digest.subject).toBe("");
     });

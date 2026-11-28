@@ -7,7 +7,7 @@
   <p>
     <a href="https://life-rony.vercel.app"><strong>🌐 life-rony.vercel.app</strong></a>
     &nbsp;•&nbsp;
-    <a href="https://life.rhrony05.me">Custom Domain (life.rhrony05.me)</a>
+    <a href="https://dashboard.rhrony05.me">Custom Domain (dashboard.rhrony05.me)</a>
   </p>
 
   <p>

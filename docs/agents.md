@@ -6,7 +6,7 @@ Life Dashboard exposes a remote Model Context Protocol (MCP) server at `/api/mcp
 
 ## 1. Server Architecture & Endpoints
 
-- **Primary Production URL**: `https://life.rhrony05.me/api/mcp`
+- **Primary Production URL**: `https://dashboard.rhrony05.me/api/mcp`
 - **Fallback / Vercel URL**: `https://life-rony.vercel.app/api/mcp`
 - **Protocol**: Model Context Protocol (MCP) standard over stateless Streamable HTTP.
 - **Authentication**: `Authorization: Bearer ld_<43_characters>`
@@ -34,7 +34,7 @@ Add to your project's `.gemini/antigravity/mcp_config.json` (or workspace config
 {
   "mcpServers": {
     "life-dashboard": {
-      "serverUrl": "https://life-rony.vercel.app/api/mcp",
+      "serverUrl": "https://dashboard.rhrony05.me/api/mcp",
       "headers": {
         "Authorization": "Bearer ld_YOUR_ANTIGRAVITY_KEY"
       }
@@ -47,12 +47,12 @@ Add to your project's `.gemini/antigravity/mcp_config.json` (or workspace config
 Run in your terminal:
 
 ```bash
-claude mcp add --transport http life-dashboard https://life-rony.vercel.app/api/mcp --header "Authorization: Bearer ld_YOUR_CLAUDE_CODE_KEY"
+claude mcp add --transport http life-dashboard https://dashboard.rhrony05.me/api/mcp --header "Authorization: Bearer ld_YOUR_CLAUDE_CODE_KEY"
 ```
 
 ### C. Muse / Generic Streamable HTTP Clients
 Configure in your agent's settings or MCP connection manager:
-- **Server URL**: `https://life-rony.vercel.app/api/mcp`
+- **Server URL**: `https://dashboard.rhrony05.me/api/mcp`
 - **Transport**: `Streamable HTTP`
 - **Headers**:
   - `Authorization`: `Bearer ld_YOUR_MUSE_KEY`
