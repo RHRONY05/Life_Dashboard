@@ -43,7 +43,9 @@ function renderScopeChips(scopes: Scope[]) {
     chips.push({ label: "notes r", isWrite: false });
   }
 
-  if (scopes.includes("links:read")) {
+  if (scopes.includes("links:write")) {
+    chips.push({ label: "links rw", isWrite: true });
+  } else if (scopes.includes("links:read")) {
     chips.push({ label: "links r", isWrite: false });
   }
 

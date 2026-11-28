@@ -247,17 +247,28 @@ Parse `itemsText` line by line: trim; skip empty lines; `## <text>` sets the cur
 | `create_note` | `create_note "Backend tips" in DevTools` |
 | `append_to_note` | `append_to_note "DevTools" under Libraries (+2 lines)` |
 | `replace_note_section` / `update_note` | `replace_note_section "DevTools" Tips` / `update_note "DevTools" (renamed)` |
+| `move_unfinished` / `reorder_task` / `rename_list` / `reorder_list` | `move_unfinished 3 tasks → today` / `reorder_task "Buy Connects" up` / `rename_list "Later" → To do later` / `reorder_list "Week" up` |
+| `add_tasks` / `add_expenses` (one row per batch) | `add_tasks 5 tasks` / `add_expenses 2 expenses (1 failed)` (created count from the result; ` (N failed)` only when some failed) |
+| `update_tracker` / `update_tracker_item` | `update_tracker "NeetCode 150" (archived)` / `update_tracker_item "Two Sum"` |
+| `update_money_entry` / `settle_person` / `rename_person` | `settle_person Rahim ৳500` (person and amount from the result) / `rename_person Rahim → Rahim Khan` |
+| `import_ious` | `import_ious preview (5 lines)` (dryRun) / `import_ious 2 people, 3 entries` |
+| `update_expense` / `set_budget` | `update_expense ৳150 fun` / `set_budget ৳15000` or `set_budget cleared` |
+| `update_payment_todo` / `undo_payment_paid` | `undo_payment_paid "Mahfil LED lights"` |
+| `add_link` / `update_link` | `add_link "GitHub"` / `update_link "GitHub"` |
 | read tools | the tool name, plus the main argument if any (`get_tracker "NeetCode 150"`) |
 | failed auth | `revoked key used` |
 
-**Tests (`audit.test.ts`):** a 300-char title is cut; `{ apiKey: "x" }` is dropped; 25-item array is truncated; a 5 KB object collapses; three summary rows.
+`null` argument values (e.g. `{ amount: null }`, `{ note: null }`) are kept as `null`.
+
+**Tests (`audit.test.ts`):** a 300-char title is cut; `{ apiKey: "x" }` is dropped; 25-item array is truncated; null values are kept; a 5 KB object collapses; summary rows incl. the V13 tools and the batch rows.
 
 ## 7. API keys and rate limit (`domain/keys.ts`)
 - `generateKey(bytes: Uint8Array /* 32 */)` = `"ld_" + base64url(bytes)` with no padding → 46 chars.
 - `keyPrefix(key)` = first 11 chars. `hashKey(key)` = SHA-256 hex (`node:crypto`).
 - `looksLikeKey(s)` = `/^ld_[A-Za-z0-9_-]{43}$/`.
-- `SCOPES` = the 12 scopes in 05 §3 (41 tools), and `TOOL_SCOPE: Record<ToolName, Scope | null>`.
-- `rateLimit(timestamps: Date[] /* counted rows, last 24 h */, now)` → `{ ok: true } | { ok: false, retryAfterS }`: block when `count(last 60 s) ≥ 30` (retry = 60 − age of the oldest of those, rounded up) or `count(last 24 h) ≥ 1000` (retry = time until the oldest leaves the 24 h window).
+- `SCOPES` = the 13 scopes in 05 §3 (59 tools), and `TOOL_SCOPE: Record<ToolName, Scope | null>`.
+- `RATE_LIMIT_PER_MINUTE = 120`, `RATE_LIMIT_PER_DAY = 3000`.
+- `rateLimit({ recent, dayCount, dayEdge }, now)` → `{ ok: true } | { ok: false, retryAfterS }`, all from counted rows (`result ≠ rate_limited`) of one key: `recent` = the newest ≤ 120 rows of the last 60 s, `dayCount` = the number of rows in the last 24 h (a count query, never capped at 1000 rows), `dayEdge` = the 3000th newest row of the last 24 h (fetched only when `dayCount ≥ 3000`). Block when `count(recent in the last 60 s) ≥ 120` (retry = 60 − age of the 120th newest, rounded up) or else `dayCount ≥ 3000` (retry = 86 400 − age of `dayEdge`, rounded up); retry is at least 1.
 
 Worked examples (exact, for the tests):
 | bytes | key | prefix | sha256 |
@@ -265,9 +276,9 @@ Worked examples (exact, for the tests):
 | 32 × `0x00` | `ld_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA` | `ld_AAAAAAAA` | `3e80ee88cbe9d5073143a84c599e51f7713a4427c4099bab46aa021d756d206a` |
 | `0x00, 0x01, … 0x1f` | `ld_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8` | `ld_AAECAwQF` | `219f2fa0e0d4d910e3c9a6b65d91c29d50068ddfe2f991abb48b1cf28eb92556` |
 
-Rate limit: 30 calls in the last 60 s, the oldest 50 s ago → `{ ok: false, retryAfterS: 10 }`. 29 calls → ok.
+Rate limit: 120 calls in the last 60 s, the oldest 50 s ago → `{ ok: false, retryAfterS: 10 }` (the 121st call is blocked). 119 calls → ok (the 120th call goes through). 3000 in 24 h with the 3000th newest 80 000 s ago → `{ ok: false, retryAfterS: 6400 }`; 2999 → ok.
 
-**Tests (`keys.test.ts`):** both table rows; `looksLikeKey` with 45/47 chars and a `+` char → false; the two rate-limit cases plus the 1000/day case; every tool has a scope entry (or null for `whoami`).
+**Tests (`keys.test.ts`):** both table rows; `looksLikeKey` with 45/47 chars and a `+` char → false; the rate-limit cases (120th ok, 121st blocked with retry, rows older than 60 s ignored, rounding, 2999/3000 per day, 2500 per day is not capped); every tool has a scope entry (or null for `whoami`) and there are 59. `tools-registry.test.ts`: `registerToolsForAgent` registers exactly the TOOL_SCOPE tools, each only for its scope. `ctx.test.ts`: `assertScope` — `money:write` satisfies `money:read`, never the reverse or another family; owner always passes. `run-tool.test.ts`: with a failing `recordAudit` (mocked), a successful tool still returns its result and a failing one keeps its error text.
 
 ## 8. Canvas (`domain/canvas.ts` pure; `lib/canvas/*` browser)
 

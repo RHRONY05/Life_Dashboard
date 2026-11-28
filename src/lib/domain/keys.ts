@@ -45,7 +45,26 @@ export type ToolName =
   | "create_note"
   | "append_to_note"
   | "replace_note_section"
-  | "update_note";
+  | "update_note"
+  // V13 write tools
+  | "move_unfinished"
+  | "reorder_task"
+  | "rename_list"
+  | "reorder_list"
+  | "add_tasks"
+  | "update_tracker"
+  | "update_tracker_item"
+  | "update_money_entry"
+  | "settle_person"
+  | "rename_person"
+  | "import_ious"
+  | "update_expense"
+  | "set_budget"
+  | "update_payment_todo"
+  | "undo_payment_paid"
+  | "add_expenses"
+  | "add_link"
+  | "update_link";
 
 export const TOOL_SCOPE: Record<ToolName, Scope | null> = {
   whoami: null,
@@ -89,6 +108,24 @@ export const TOOL_SCOPE: Record<ToolName, Scope | null> = {
   append_to_note: "notes:write",
   replace_note_section: "notes:write",
   update_note: "notes:write",
+  move_unfinished: "tasks:write",
+  reorder_task: "tasks:write",
+  rename_list: "tasks:write",
+  reorder_list: "tasks:write",
+  add_tasks: "tasks:write",
+  update_tracker: "trackers:write",
+  update_tracker_item: "trackers:write",
+  update_money_entry: "money:write",
+  settle_person: "money:write",
+  rename_person: "money:write",
+  import_ious: "money:write",
+  update_expense: "money:write",
+  set_budget: "money:write",
+  update_payment_todo: "money:write",
+  undo_payment_paid: "money:write",
+  add_expenses: "money:write",
+  add_link: "links:write",
+  update_link: "links:write",
 };
 
 /**
@@ -139,37 +176,50 @@ export type RateLimitResult =
   | { ok: true }
   | { ok: false; retryAfterS: number };
 
+/** Per-key limits (05 §6): tool calls per rolling 60 s and per rolling 24 h. */
+export const RATE_LIMIT_PER_MINUTE = 120;
+export const RATE_LIMIT_PER_DAY = 3000;
+const MINUTE_MS = 60_000;
+const DAY_MS = 86_400_000;
+
+/**
+ * What runTool reads from agent_audit for one key (rows with result = 'rate_limited' excluded):
+ * - recent: the newest counted rows of the last 60 s (at most RATE_LIMIT_PER_MINUTE are needed)
+ * - dayCount: how many counted rows the last 24 h hold (a count query, not a row fetch, so it is
+ *   never capped by PostgREST's 1000-row default)
+ * - dayEdge: the RATE_LIMIT_PER_DAY-th newest counted row of the last 24 h (only needed, and only
+ *   fetched, when dayCount >= RATE_LIMIT_PER_DAY); when it leaves the window a call is free again
+ */
+export interface RateWindow {
+  recent: Date[];
+  dayCount: number;
+  dayEdge: Date | null;
+}
+
 /**
  * Checks rate limits per key:
- * - 30 tool calls per rolling 60 s
- * - 1000 tool calls per rolling 24 h
- * Timestamps should exclude result = 'rate_limited'.
+ * - RATE_LIMIT_PER_MINUTE (120) tool calls per rolling 60 s
+ * - RATE_LIMIT_PER_DAY (3000) tool calls per rolling 24 h
+ * retryAfterS = seconds until enough counted rows leave the window for one more call, rounded up (min 1).
  */
-export function rateLimit(timestamps: Date[], now: Date): RateLimitResult {
+export function rateLimit(window: RateWindow, now: Date): RateLimitResult {
   const nowMs = now.getTime();
 
-  // Filter and sort descending (newest first)
-  const valid = timestamps
+  // Rolling 60 s: newest first; the 120th newest is the one that must leave the window.
+  const last60s = window.recent
     .map((t) => t.getTime())
-    .filter((ms) => ms <= nowMs + 15000)
+    .filter((ms) => ms <= nowMs + 15000 && nowMs - ms < MINUTE_MS)
     .sort((a, b) => b - a);
-
-  // Check rolling 60s
-  const last60s = valid.filter((ms) => nowMs - ms < 60000);
-  if (last60s.length >= 30) {
-    // The 30th call from the newest is the oldest of the 30 in the window
-    const oldestOf30 = last60s[29];
-    const ageS = (nowMs - oldestOf30) / 1000;
-    const retryAfterS = Math.max(1, Math.ceil(60 - ageS));
+  if (last60s.length >= RATE_LIMIT_PER_MINUTE) {
+    const edge = last60s[RATE_LIMIT_PER_MINUTE - 1];
+    const retryAfterS = Math.max(1, Math.ceil((MINUTE_MS - (nowMs - edge)) / 1000));
     return { ok: false, retryAfterS };
   }
 
-  // Check rolling 24h (86,400,000 ms)
-  const last24h = valid.filter((ms) => nowMs - ms < 86400000);
-  if (last24h.length >= 1000) {
-    const oldestOf1000 = last24h[999];
-    const ageS = (nowMs - oldestOf1000) / 1000;
-    const retryAfterS = Math.max(1, Math.ceil(86400 - ageS));
+  // Rolling 24 h
+  if (window.dayCount >= RATE_LIMIT_PER_DAY) {
+    const edgeMs = window.dayEdge ? window.dayEdge.getTime() : nowMs;
+    const retryAfterS = Math.max(1, Math.ceil((DAY_MS - (nowMs - edgeMs)) / 1000));
     return { ok: false, retryAfterS };
   }
 

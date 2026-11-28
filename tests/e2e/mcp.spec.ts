@@ -250,40 +250,80 @@ test.describe("MCP Server E2E (Streamable HTTP)", () => {
     expect(auditRows![0].summary).toBe("revoked key used");
   });
 
-  test("Case 6: 31 rapid calls triggers rate_limited on 31st call", async ({ baseURL }) => {
-    const secret = await createTestAgentKey("Speedy Agent", ["tasks:read"]);
-    const client = new Client({ name: "speed-client", version: "1.0.0" });
-    const transport = new StreamableHTTPClientTransport(new URL(`${baseURL}/api/mcp`), {
-      requestInit: {
-        headers: {
-          Authorization: `Bearer ${secret}`,
-        },
-      },
-    });
+  test("Case 6: rate limit 120 per 60 s (121st call blocked) and 3000 per 24 h (counted past 1000 rows)", async ({ baseURL }) => {
+    const admin = getAdminClient();
+    type ToolRes = { isError?: boolean; content?: Array<{ type: string; text?: string }> };
+    const textOf = (r: unknown) => (r as ToolRes).content?.[0]?.text ?? "";
+    const connect = async (secret: string) => {
+      const c = new Client({ name: "speed-client", version: "1.0.0" });
+      await c.connect(
+        new StreamableHTTPClientTransport(new URL(`${baseURL}/api/mcp`), {
+          requestInit: { headers: { Authorization: `Bearer ${secret}` } },
+        })
+      );
+      return c;
+    };
+    const keyIdOf = async (name: string) => {
+      const { data } = await admin
+        .from("api_keys")
+        .select("id")
+        .eq("user_id", e2eUserId)
+        .eq("name", name)
+        .is("revoked_at", null)
+        .single();
+      return data!.id as string;
+    };
+    // Earlier calls of a key, written straight into agent_audit (ageS(i) = seconds ago of row i)
+    const seedCalls = async (keyName: string, count: number, ageS: (i: number) => number) => {
+      const keyId = await keyIdOf(keyName);
+      const nowMs = Date.now();
+      const rows = Array.from({ length: count }, (_, i) => ({
+        user_id: e2eUserId,
+        key_id: keyId,
+        key_name: keyName,
+        tool: "whoami",
+        result: "ok",
+        summary: "whoami",
+        args: {},
+        duration_ms: 1,
+        created_at: new Date(nowMs - ageS(i) * 1000).toISOString(),
+      }));
+      for (let i = 0; i < rows.length; i += 1000) {
+        const { error } = await admin.from("agent_audit").insert(rows.slice(i, i + 1000));
+        expect(error).toBeNull();
+      }
+    };
 
-    await client.connect(transport);
-
-    // Perform 30 rapid calls
-    for (let i = 0; i < 30; i++) {
-      const res = await client.callTool({
-        name: "whoami",
-        arguments: {},
-      });
+    // 1. Minute window: 110 earlier calls in the last ~45 s, then 10 real ones (the 111th–120th) are ok,
+    //    and the 121st is rate_limited.
+    const speedy = await connect(await createTestAgentKey("Speedy Agent", ["tasks:read"]));
+    await seedCalls("Speedy Agent", 110, (i) => 5 + i * 0.4);
+    for (let i = 0; i < 10; i++) {
+      const res = await speedy.callTool({ name: "whoami", arguments: {} });
       expect(res.isError).toBeFalsy();
     }
+    const limited = await speedy.callTool({ name: "whoami", arguments: {} });
+    expect(limited.isError).toBe(true);
+    expect(textOf(limited)).toMatch(/^rate_limited: try again in \d+ seconds$/);
+    const retry = Number(textOf(limited).match(/(\d+) seconds/)![1]);
+    expect(retry).toBeGreaterThanOrEqual(1);
+    expect(retry).toBeLessThanOrEqual(60);
+    await speedy.close();
 
-    // 31st call should be rate limited
-    const limitedRes = await client.callTool({
-      name: "whoami",
-      arguments: {},
-    });
-
-    expect(limitedRes.isError).toBe(true);
-    const content = (limitedRes as { content?: Array<{ type: string; text?: string }> }).content;
-    const text = content?.[0]?.text ?? "";
-    expect(text).toMatch(/^rate_limited: try again in \d+ seconds$/);
-
-    await client.close();
+    // 2. Day window: 2999 earlier calls spread from 2 h to 20 h ago (far more than PostgREST's
+    //    1000-row page). The 3000th call is ok, the 3001st is blocked until the oldest one leaves
+    //    the 24 h window (about 4 h).
+    const daily = await connect(await createTestAgentKey("Daily Agent", ["tasks:read"]));
+    await seedCalls("Daily Agent", 2999, (i) => 7200 + (i * 64800) / 2998);
+    const ok3000 = await daily.callTool({ name: "whoami", arguments: {} });
+    expect(ok3000.isError).toBeFalsy();
+    const blocked = await daily.callTool({ name: "whoami", arguments: {} });
+    expect(blocked.isError).toBe(true);
+    const dayRetry = Number(textOf(blocked).match(/^rate_limited: try again in (\d+) seconds$/)![1]);
+    // 86400 − 72000 = 14400 s, minus the few seconds the test took
+    expect(dayRetry).toBeGreaterThan(14000);
+    expect(dayRetry).toBeLessThanOrEqual(14400);
+    await daily.close();
   });
 
   test("Case 7: Notes & Canvas agent tools (create, get, list, sub-page, append, stale conflict, and scope isolation)", async ({ baseURL }) => {
@@ -729,5 +769,337 @@ test.describe("MCP Server E2E (Streamable HTTP)", () => {
     const taskNames = (await tasksOnly.listTools()).tools.map((t) => t.name);
     for (const n of ["list_expenses", "get_iou_reminder", "get_activity"]) expect(taskNames).not.toContain(n);
     await tasksOnly.close();
+  });
+
+  test("Case 10: V13 write tools (today, trackers, money, links, batches) and read-only denial", async ({ baseURL }) => {
+    test.setTimeout(180_000); // ~90 tool calls against a dev server
+    type ToolRes = { isError?: boolean; content?: Array<{ type: string; text?: string }> };
+    const textOf = (r: unknown) => (r as ToolRes).content?.[0]?.text ?? "";
+    const connect = async (secret: string) => {
+      const c = new Client({ name: "v13-client", version: "1.0.0" });
+      await c.connect(
+        new StreamableHTTPClientTransport(new URL(`${baseURL}/api/mcp`), {
+          requestInit: { headers: { Authorization: `Bearer ${secret}` } },
+        })
+      );
+      return c;
+    };
+    let calls = 0; // the main key stays well under 120 calls per minute
+    const call = async (c: Client, name: string, args: Record<string, unknown> = {}) => {
+      calls++;
+      return c.callTool({ name, arguments: args });
+    };
+    const ok = async (c: Client, name: string, args: Record<string, unknown> = {}) => {
+      const res = await call(c, name, args);
+      expect(res.isError, `${name}: ${textOf(res)}`).toBeFalsy();
+      return parseContent(res);
+    };
+    const fails = async (c: Client, name: string, args: Record<string, unknown>, prefix: RegExp) => {
+      const res = await call(c, name, args);
+      expect(res.isError, `${name} should fail`).toBe(true);
+      expect(textOf(res)).toMatch(prefix);
+    };
+    const MISSING = "00000000-0000-4000-8000-000000000000";
+    const admin = getAdminClient();
+    const KEY = "V13 Muse";
+
+    const client = await connect(
+      await createTestAgentKey(KEY, [
+        "tasks:read",
+        "tasks:write",
+        "trackers:read",
+        "trackers:write",
+        "money:read",
+        "money:write",
+        "links:read",
+        "links:write",
+      ])
+    );
+
+    const NEW_TOOLS = [
+      "move_unfinished",
+      "reorder_task",
+      "rename_list",
+      "reorder_list",
+      "add_tasks",
+      "update_tracker",
+      "update_tracker_item",
+      "update_money_entry",
+      "settle_person",
+      "rename_person",
+      "import_ious",
+      "update_expense",
+      "set_budget",
+      "update_payment_todo",
+      "undo_payment_paid",
+      "add_expenses",
+      "add_link",
+      "update_link",
+    ];
+    const tools = (await client.listTools()).tools;
+    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(NEW_TOOLS));
+    // Batch tools advertise the real item shape
+    const addTasksTool = tools.find((t) => t.name === "add_tasks")!;
+    const tasksProp = (addTasksTool.inputSchema.properties as Record<string, { maxItems?: number; items?: { properties?: object } }>).tasks;
+    expect(tasksProp.maxItems).toBe(20);
+    expect(Object.keys(tasksProp.items!.properties!)).toEqual(expect.arrayContaining(["title", "note", "day"]));
+
+    const today = (await ok(client, "whoami")).today as string;
+    const [ty, tm, td] = today.split("-").map(Number);
+    const daysAgo = (n: number) => new Date(Date.UTC(ty, tm - 1, td - n)).toISOString().slice(0, 10);
+
+    // ── Today ──
+    // add_tasks: valid items are created in order, bad ones are reported by index
+    const batch = await ok(client, "add_tasks", {
+      tasks: [
+        { title: "Batch A" },
+        { title: "" },
+        { title: "Batch C", day: "tomorrow" },
+        { title: "Too old", day: "2020-01-01" },
+      ],
+    });
+    expect(batch.created.map((c: { index: number; task: { title: string } }) => [c.index, c.task.title])).toEqual([
+      [0, "Batch A"],
+      [2, "Batch C"],
+    ]);
+    expect(batch.failed).toHaveLength(2);
+    expect(batch.failed[0].index).toBe(1);
+    expect(batch.failed[0].error).toMatch(/^invalid_input: title/);
+    expect(batch.failed[1]).toEqual({ index: 3, error: "past_date: use today or later" });
+    const batchA = batch.created[0].task;
+    await fails(
+      client,
+      "add_tasks",
+      { tasks: Array.from({ length: 21 }, (_, i) => ({ title: `T${i}` })) },
+      /^invalid_input: tasks/
+    );
+
+    // move_unfinished: two unfinished tasks from older days come to today (a done one stays)
+    const { error: seedErr } = await admin.from("tasks").insert([
+      { user_id: e2eUserId, title: "Old one", due_on: daysAgo(2), position: 1 },
+      { user_id: e2eUserId, title: "Old two", due_on: daysAgo(1), position: 1 },
+      { user_id: e2eUserId, title: "Old done", due_on: daysAgo(1), position: 2, done_at: new Date().toISOString() },
+    ]);
+    expect(seedErr).toBeNull();
+    expect(await ok(client, "move_unfinished")).toEqual({ moved: 2 });
+    expect(await ok(client, "move_unfinished")).toEqual({ moved: 0 });
+    const todayTitles = async () =>
+      ((await ok(client, "list_tasks", { day: "today" })).tasks as { title: string; done: boolean }[])
+        .filter((t) => !t.done)
+        .map((t) => t.title);
+    expect(await todayTitles()).toEqual(["Batch A", "Old one", "Old two"]);
+
+    // reorder_task: one place down, then back up; unknown id → not_found
+    await ok(client, "reorder_task", { taskId: batchA.id, direction: "down" });
+    expect(await todayTitles()).toEqual(["Old one", "Batch A", "Old two"]);
+    await ok(client, "reorder_task", { taskId: batchA.id, direction: "up" });
+    expect(await todayTitles()).toEqual(["Batch A", "Old one", "Old two"]);
+    await fails(client, "reorder_task", { taskId: MISSING, direction: "up" }, /^not_found:/);
+    await fails(client, "reorder_task", { taskId: batchA.id, direction: "left" }, /^invalid_input: direction/);
+
+    // rename_list / reorder_list (by name, case-insensitive)
+    await ok(client, "create_list", { name: "Later" });
+    await ok(client, "create_list", { name: "Week" });
+    const renamed = await ok(client, "rename_list", { list: "later", name: "To do later" });
+    expect(renamed.name).toBe("To do later");
+    await fails(client, "rename_list", { list: "To do later", name: "week" }, /^conflict:/);
+    await fails(client, "rename_list", { list: "Nope", name: "X" }, /^not_found:/);
+    await ok(client, "reorder_list", { list: "Week", direction: "up" });
+    const lists = (await ok(client, "get_lists")).lists as { name: string }[];
+    expect(lists.map((l) => l.name)).toEqual(["Week", "To do later"]);
+
+    // ── Trackers ──
+    const tracker = await ok(client, "create_tracker", { name: "V13 Tracker", items: [{ title: "Two Sum" }] });
+    const itemId = (await ok(client, "get_tracker", { trackerId: tracker.id })).groups[0].items[0].id as string;
+    const archived = await ok(client, "update_tracker", {
+      trackerId: tracker.id,
+      name: "V13 Tracker Renamed",
+      description: "LeetCode basics",
+      archived: true,
+    });
+    expect(archived).toMatchObject({ name: "V13 Tracker Renamed", description: "LeetCode basics", archived: true });
+    expect((await ok(client, "list_trackers")).trackers).toHaveLength(0);
+    expect((await ok(client, "update_tracker", { trackerId: tracker.id, archived: false })).archived).toBe(false);
+    await fails(client, "update_tracker", { trackerId: tracker.id }, /^invalid_input: Give at least one field/);
+    await fails(client, "update_tracker", { trackerId: MISSING, name: "X" }, /^not_found:/);
+    const item = await ok(client, "update_tracker_item", {
+      itemId,
+      title: "Two Sum (easy)",
+      url: "https://leetcode.com/problems/two-sum/",
+      note: "hash map",
+      groupName: "Arrays",
+    });
+    expect(item).toMatchObject({ title: "Two Sum (easy)", groupName: "Arrays", note: "hash map", status: "todo" });
+    await fails(client, "update_tracker_item", { itemId, url: "ftp://x" }, /^invalid_input: url/);
+    // status stays in set_item_status: it is not an input here
+    await fails(client, "update_tracker_item", { itemId, status: "done" }, /^invalid_input: Give at least one field/);
+
+    // ── Money ──
+    const lent = await ok(client, "add_money_entry", { personName: "Rafi", kind: "lent", amount: 500 });
+    const fixed = await ok(client, "update_money_entry", { entryId: lent.entry.id, amount: 450, note: "lunch" });
+    expect(fixed.entry).toMatchObject({ amount: 450, note: "lunch" });
+    expect(fixed.person.balance).toBe(450);
+    await fails(client, "update_money_entry", { entryId: lent.entry.id, occurredOn: "2999-01-01" }, /^invalid_input:/);
+    await fails(client, "update_money_entry", { entryId: MISSING, amount: 1 }, /^not_found:/);
+
+    expect((await ok(client, "rename_person", { personName: "rafi", newName: "Rafi Khan" })).name).toBe("Rafi Khan");
+    await ok(client, "add_money_entry", { personName: "Saimun", kind: "lent", amount: 10 });
+    await fails(client, "rename_person", { personName: "Rafi Khan", newName: "saimun" }, /^conflict:/);
+    await fails(client, "rename_person", { personName: "Nobody", newName: "X" }, /^not_found:/);
+
+    const settled = await ok(client, "settle_person", { personName: "Rafi Khan" });
+    expect(settled.person.balance).toBe(0);
+    expect(settled.entry).toMatchObject({ kind: "received", amount: 450 });
+    await fails(client, "settle_person", { personName: "Rafi Khan" }, /^conflict: already_settled/);
+    await fails(client, "settle_person", { personName: "Nobody" }, /^not_found:/);
+
+    // import_ious: dryRun previews and writes nothing; the real import skips errors and existing people
+    const text = "Juman dibe-280 tk\nRafi Khan dibe 100\nhello";
+    const preview = await ok(client, "import_ious", { text, dryRun: true });
+    expect(preview.lines).toHaveLength(3);
+    expect(preview.lines[0]).toMatchObject({ name: "Juman", direction: "owes_me", balance: 280, existing: null });
+    expect(preview.lines[1].existing).not.toBeNull();
+    expect(preview.lines[2].error).toBe("no_amount");
+    const { data: noJuman } = await admin.from("people").select("id").eq("user_id", e2eUserId).eq("name", "Juman");
+    expect(noJuman).toHaveLength(0);
+    expect(await ok(client, "import_ious", { text })).toEqual({ people: 1, entries: 1 });
+    const people = (await ok(client, "get_balances")).people as { id: string; name: string; balance: number }[];
+    expect(people.find((p) => p.name === "Juman")?.balance).toBe(280);
+    expect(people.find((p) => p.name === "Rafi Khan")?.balance).toBe(0);
+    await fails(client, "import_ious", { text: "" }, /^invalid_input: text/);
+
+    // add_expenses: one call, partial failure
+    const expBatch = await ok(client, "add_expenses", {
+      expenses: [
+        { amount: 120, category: "food", note: "lunch" },
+        { amount: -5, category: "food" },
+        { amount: 50, category: "transport", spentOn: "2999-01-01" },
+      ],
+    });
+    expect(expBatch.created).toHaveLength(1);
+    expect(expBatch.created[0].index).toBe(0);
+    expect(expBatch.created[0].expense).toMatchObject({ amount: 120, category: "food" });
+    expect(expBatch.failed.map((f: { index: number }) => f.index)).toEqual([1, 2]);
+    expect(expBatch.failed.every((f: { error: string }) => f.error.startsWith("invalid_input:"))).toBe(true);
+    expect(expBatch.summary.today).toBe(120);
+    const expenseId = expBatch.created[0].expense.id as string;
+
+    const updatedExp = await ok(client, "update_expense", { expenseId, amount: 150, category: "fun" });
+    expect(updatedExp.expense).toMatchObject({ amount: 150, category: "fun" });
+    expect(updatedExp.summary.today).toBe(150);
+    await fails(client, "update_expense", { expenseId: MISSING, amount: 1 }, /^not_found:/);
+    await fails(client, "update_expense", { expenseId, spentOn: "2999-01-01" }, /^invalid_input:/);
+
+    expect((await ok(client, "set_budget", { amount: 15000 })).budget).toBe(15000);
+    await fails(client, "set_budget", { amount: 0 }, /^invalid_input: amount/);
+    expect((await ok(client, "set_budget", { amount: null })).budget).toBeNull();
+
+    // payment todos: update, pay, undo
+    const todo = await ok(client, "add_payment_todo", { title: "Mahfil", amount: 500 });
+    const changed = await ok(client, "update_payment_todo", { todoId: todo.id, amount: 600, dueOn: today, note: "LED" });
+    expect(changed).toMatchObject({ amount: 600, dueOn: today, note: "LED" });
+    await fails(client, "update_payment_todo", { todoId: MISSING, amount: 1 }, /^not_found:/);
+    await ok(client, "mark_payment_paid", { todo: todo.id });
+    const undone = await ok(client, "undo_payment_paid", { todoId: todo.id });
+    expect(undone.todo).toMatchObject({ id: todo.id, paidOn: null });
+    expect(undone.summary.today).toBe(150); // the 600 spending entry is gone again
+    await fails(client, "undo_payment_paid", { todoId: todo.id }, /^invalid_input:/);
+    await fails(client, "undo_payment_paid", { todoId: MISSING }, /^not_found:/);
+
+    // ── Links ──
+    const link = await ok(client, "add_link", { title: "GitHub", url: "https://github.com/rhrony05", icon: "github" });
+    expect(link).toMatchObject({ title: "GitHub", icon: "github" });
+    await fails(client, "add_link", { title: "Bad", url: "https://x.dev", icon: "rocket" }, /^invalid_input: icon/);
+    await fails(client, "add_link", { title: "Bad", url: "ftp://x.dev" }, /^invalid_input: url/);
+    expect((await ok(client, "update_link", { linkId: link.id, title: "GH" })).title).toBe("GH");
+    await fails(client, "update_link", { linkId: MISSING, title: "X" }, /^not_found:/);
+    const { error: linkSeedErr } = await admin.from("links").insert(
+      Array.from({ length: 11 }, (_, i) => ({
+        user_id: e2eUserId,
+        title: `Seed ${i}`,
+        url: `https://example.com/${i}`,
+        icon: "link",
+        position: 10 + i,
+      }))
+    );
+    expect(linkSeedErr).toBeNull();
+    await fails(client, "add_link", { title: "13th", url: "https://example.com/13" }, /^conflict: limit_reached/);
+
+    expect(calls).toBeLessThan(120);
+    await client.close();
+
+    // created_by is the key name on everything the key wrote
+    const by = (rows: { created_by: string }[] | null) => [...new Set((rows ?? []).map((r) => r.created_by))];
+    expect(by((await admin.from("tasks").select("created_by").eq("id", batchA.id)).data)).toEqual([KEY]);
+    expect(by((await admin.from("task_lists").select("created_by").eq("user_id", e2eUserId)).data)).toEqual([KEY]);
+    expect(by((await admin.from("expenses").select("created_by").eq("user_id", e2eUserId)).data)).toEqual([KEY]);
+    expect(by((await admin.from("payment_todos").select("created_by").eq("id", todo.id)).data)).toEqual([KEY]);
+    expect(by((await admin.from("iou_entries").select("created_by").eq("id", settled.entry.id)).data)).toEqual([KEY]);
+    const jumanId = people.find((p) => p.name === "Juman")!;
+    expect(
+      by((await admin.from("iou_entries").select("created_by").eq("person_id", jumanId.id)).data)
+    ).toEqual([KEY]);
+
+    // Audit: each batch is ONE row with a count summary; no server_error anywhere
+    const { data: rows } = await admin
+      .from("agent_audit")
+      .select("tool, result, summary, error, key_name")
+      .eq("user_id", e2eUserId)
+      .order("id", { ascending: true });
+    const batchRows = rows!.filter((r) => r.tool === "add_tasks");
+    expect(batchRows).toHaveLength(2);
+    expect(batchRows[0]).toMatchObject({ result: "ok", summary: "add_tasks 2 tasks (2 failed)" });
+    expect(batchRows[1].result).toBe("error");
+    expect(rows!.filter((r) => r.tool === "add_expenses").map((r) => r.summary)).toEqual([
+      "add_expenses 1 expenses (2 failed)",
+    ]);
+    expect(rows!.some((r) => r.error === "server_error")).toBe(false);
+    for (const t of NEW_TOOLS) expect(rows!.some((r) => r.tool === t && r.result === "ok")).toBe(true);
+
+    // A read-only key sees none of the new write tools and cannot call them
+    const reader = await connect(
+      await createTestAgentKey("V13 Reader", ["tasks:read", "trackers:read", "money:read", "links:read"])
+    );
+    const readerTools = (await reader.listTools()).tools.map((t) => t.name);
+    for (const t of NEW_TOOLS) expect(readerTools).not.toContain(t);
+    for (const [name, args] of [
+      ["add_link", { title: "X", url: "https://x.dev" }],
+      ["add_tasks", { tasks: [{ title: "X" }] }],
+      ["set_budget", { amount: 1 }],
+      ["move_unfinished", {}],
+    ] as const) {
+      let blocked = false;
+      try {
+        const r = await reader.callTool({ name, arguments: args });
+        blocked = r.isError === true;
+      } catch {
+        blocked = true;
+      }
+      expect(blocked, `${name} must be blocked for a read-only key`).toBe(true);
+    }
+    expect((await reader.callTool({ name: "list_links", arguments: {} })).isError).toBeFalsy();
+    await reader.close();
+    const { data: lateLinks } = await admin.from("links").select("title").eq("user_id", e2eUserId).eq("title", "X");
+    expect(lateLinks).toHaveLength(0);
+    const { data: budgetRow } = await admin
+      .from("user_settings")
+      .select("monthly_budget_bdt")
+      .eq("user_id", e2eUserId)
+      .maybeSingle();
+    expect(budgetRow?.monthly_budget_bdt ?? null).toBeNull();
+
+    // Write includes read: a money:write-only key can use write tools whose services read balances
+    // or the spending summary, but read tools are still not listed for it.
+    const writer = await connect(await createTestAgentKey("V13 Money Writer", ["money:write"]));
+    const writerTools = (await writer.listTools()).tools.map((t) => t.name);
+    expect(writerTools).toContain("update_money_entry");
+    expect(writerTools).not.toContain("get_balances");
+    const wEntry = await ok(writer, "add_money_entry", { personName: "Writer Pal", kind: "lent", amount: 200 });
+    const wFixed = await ok(writer, "update_money_entry", { entryId: wEntry.entry.id, amount: 250 });
+    expect(wFixed.person.balance).toBe(250);
+    const wExpense = await ok(writer, "add_expense", { amount: 30, category: "food" });
+    expect(wExpense.summary).toHaveProperty("month");
+    expect((await ok(writer, "settle_person", { personName: "Writer Pal" })).person.balance).toBe(0);
+    await writer.close();
   });
 });

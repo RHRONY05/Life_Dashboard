@@ -160,6 +160,26 @@ describe("Settings, Keys, Links, Audit & Agent context (Integration)", () => {
 
       expect(dbTask?.created_by).toBe("Muse");
     });
+
+    it("needs links:write for an agent to add or change a quick link (V13)", async () => {
+      const agentCtx = (scopes: string[]): Ctx => ({
+        db: admin,
+        userId: e2eUserId,
+        actor: { type: "agent", keyId: "00000000-0000-0000-0000-000000000003", name: "Muse", scopes },
+      });
+      const reader = agentCtx(["links:read"]);
+      const writer = agentCtx(["links:read", "links:write"]);
+
+      await expect(createLink(reader, { title: "Nope", url: "https://example.com" })).rejects.toThrow(ScopeError);
+
+      const link = await createLink(writer, { title: "Docs", url: "https://example.com/docs", icon: "code" });
+      expect(link.icon).toBe("code");
+
+      await expect(updateLink(reader, link.id, { title: "Nope" })).rejects.toThrow(ScopeError);
+      const renamed = await updateLink(writer, link.id, { title: "Docs v2" });
+      expect(renamed.title).toBe("Docs v2");
+      expect((await listLinks(reader)).map((l) => l.title)).toEqual(["Docs v2"]);
+    });
   });
 
   describe("Quick Links", () => {

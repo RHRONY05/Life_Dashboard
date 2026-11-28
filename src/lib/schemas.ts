@@ -872,6 +872,7 @@ export const SCOPES = [
   "renewals:read",
   "renewals:write",
   "links:read",
+  "links:write",
   "notes:read",
   "notes:write",
   "activity:read",

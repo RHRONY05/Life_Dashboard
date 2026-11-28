@@ -36,6 +36,13 @@ describe("domain/audit", () => {
     expect(res.items[20]).toEqual({ _truncated: 5 });
   });
 
+  it("keeps null values (nested too) instead of crashing", () => {
+    expect(sanitiseArgs({ amount: null, note: null })).toEqual({ amount: null, note: null });
+    expect(sanitiseArgs({ tasks: [{ title: "x", note: null }, null] })).toEqual({
+      tasks: [{ title: "x", note: null }, null],
+    });
+  });
+
   it("collapses an object whose JSON exceeds 2048 bytes", () => {
     // Build a 5 KB object
     const bigObj: Record<string, string> = {};
@@ -96,6 +103,42 @@ describe("domain/audit", () => {
         trackerId: "NeetCode 150",
       });
       expect(summary).toBe('get_tracker "NeetCode 150"');
+    });
+
+    it("summarises the V13 batch tools as one row", () => {
+      expect(
+        summarise("add_tasks", { tasks: [{}, {}, {}, {}, {}] }, { created: [1, 2, 3, 4, 5], failed: [] })
+      ).toBe("add_tasks 5 tasks");
+      expect(
+        summarise("add_expenses", { expenses: [{}, {}, {}] }, { created: [1, 2], failed: [{ index: 1 }] })
+      ).toBe("add_expenses 2 expenses (1 failed)");
+    });
+
+    it("summarises V13 write tools", () => {
+      expect(summarise("move_unfinished", {}, { moved: 3 })).toBe("move_unfinished 3 tasks → today");
+      expect(summarise("rename_list", { list: "To do later", name: "Later" }, {})).toBe(
+        'rename_list "To do later" → Later'
+      );
+      expect(
+        summarise("settle_person", { personName: "rahim" }, { entry: { amount: 500 }, person: { name: "Rahim" } })
+      ).toBe("settle_person Rahim ৳500");
+      expect(summarise("rename_person", { personName: "Rahim", newName: "Rahim Khan" }, {})).toBe(
+        "rename_person Rahim → Rahim Khan"
+      );
+      expect(summarise("import_ious", { text: "x", dryRun: true }, { lines: [1, 2] })).toBe(
+        "import_ious preview (2 lines)"
+      );
+      expect(summarise("import_ious", { text: "x" }, { people: 2, entries: 3 })).toBe(
+        "import_ious 2 people, 3 entries"
+      );
+      expect(summarise("set_budget", { amount: 15000 }, {})).toBe("set_budget ৳15000");
+      expect(summarise("set_budget", { amount: null }, {})).toBe("set_budget cleared");
+      expect(summarise("undo_payment_paid", { todoId: "abcdef123" }, { todo: { title: "Mahfil" } })).toBe(
+        'undo_payment_paid "Mahfil"'
+      );
+      expect(summarise("update_link", { linkId: "abcdef1234" }, null, "not_found: x")).toBe(
+        'update_link "abcdef12"'
+      );
     });
 
     it("summarises failed auth", () => {

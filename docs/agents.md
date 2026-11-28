@@ -10,7 +10,7 @@ Life Dashboard exposes a remote Model Context Protocol (MCP) server at `/api/mcp
 - **Fallback / Vercel URL**: `https://life-rony.vercel.app/api/mcp`
 - **Protocol**: Model Context Protocol (MCP) standard over stateless Streamable HTTP.
 - **Authentication**: `Authorization: Bearer ld_<43_characters>`
-- **Safety Boundary**: Agents operate under scoped permissions and rate limits (30 calls/minute, 1,000 calls/day). Agents get **zero delete capabilities** across the entire API.
+- **Safety Boundary**: Agents operate under scoped permissions and rate limits (120 calls/minute, 3,000 calls/day). Agents can do everything Rony does in the app except delete: there are no delete tools.
 
 ---
 
@@ -64,7 +64,7 @@ Configure in your agent's settings or MCP connection manager:
 
 | Agent | Purpose | Recommended Scopes |
 |---|---|---|
-| **Muse** | Daily planning, habits, money logging, and notes | `tasks:read`, `tasks:write`, `trackers:read`, `trackers:write`, `money:read`, `money:write`, `renewals:read`, `links:read`, `notes:read`, `notes:write`, `activity:read` |
+| **Muse** | Daily planning, habits, money logging, renewals, quick links and notes (every read + write scope) | `tasks:read`, `tasks:write`, `trackers:read`, `trackers:write`, `money:read`, `money:write`, `renewals:read`, `renewals:write`, `links:read`, `links:write`, `notes:read`, `notes:write`, `activity:read` |
 | **Antigravity** | Architecture, trackers, automation, system tasks | `tasks:read`, `tasks:write`, `trackers:read`, `trackers:write`, `renewals:read`, `renewals:write`, `money:read`, `links:read`, `activity:read` |
 | **Claude Code** | Terminal coding, task execution, tracker updates | `tasks:read`, `tasks:write`, `trackers:read`, `trackers:write`, `renewals:read`, `renewals:write`, `money:read`, `links:read`, `activity:read` |
 
@@ -76,7 +76,10 @@ Configure in your agent's settings or MCP connection manager:
 2. **Never Invent IDs**: Always retrieve IDs from `get_board`, `list_tasks`, `get_tracker`, or `list_notes` before calling update tools.
 3. **No Delete Tools**: Agents have read and write tools, but no delete tools. If an item needs deletion, ask Rony to remove it manually in the UI.
 4. **Dates are in Asia/Dhaka**: When scheduling or querying tasks, use calendar dates in `Asia/Dhaka` (`YYYY-MM-DD`). Never move tasks backwards into the past.
-5. **Rate Limits**: Requests are capped at 30 tool calls per rolling 60 seconds and 1,000 per rolling 24 hours. Cache board state where possible.
+5. **Rate Limits**: Requests are capped at 120 tool calls per rolling 60 seconds and 3,000 per rolling 24 hours. Cache board state where possible.
+6. **Use the batch tools**: `add_tasks` (up to 20 tasks) and `add_expenses` (up to 20 expenses) count as one call. Valid items are created in order; bad ones come back in `failed` with their index, so resend only those.
+7. **Preview imports**: call `import_ious` with `dryRun: true` first and show Rony the parsed lines; then call it again without `dryRun`. People who already exist and lines with errors are skipped, like in the app's Import dialog.
+8. **Quick links** need the `links:write` scope (`add_link`, `update_link`).
 
 ---
 

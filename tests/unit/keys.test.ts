@@ -5,6 +5,8 @@ import {
   hashKey,
   looksLikeKey,
   rateLimit,
+  RATE_LIMIT_PER_MINUTE,
+  RATE_LIMIT_PER_DAY,
   TOOL_SCOPE,
   visibleAuditTools,
   SCOPES,
@@ -64,43 +66,64 @@ describe("domain/keys", () => {
     expect(looksLikeKey("xx_" + valid.slice(3))).toBe(false);
   });
 
-  describe("rateLimit", () => {
+  describe("rateLimit (120 / 60 s, 3000 / 24 h)", () => {
     const now = new Date("2026-11-04T12:00:00.000Z");
+    const ago = (s: number) => new Date(now.getTime() - s * 1000);
+    // n calls, the newest 1 s ago, then one per `step` seconds back
+    const calls = (n: number, step = 0.4) => Array.from({ length: n }, (_, i) => ago(1 + i * step));
 
-    it("allows 29 calls in the last 60s", () => {
-      const timestamps: Date[] = [];
-      for (let i = 1; i <= 29; i++) {
-        timestamps.push(new Date(now.getTime() - i * 1000));
-      }
-      const res = rateLimit(timestamps, now);
-      expect(res).toEqual({ ok: true });
+    it("exposes the documented limits", () => {
+      expect(RATE_LIMIT_PER_MINUTE).toBe(120);
+      expect(RATE_LIMIT_PER_DAY).toBe(3000);
     });
 
-    it("blocks 30 calls in the last 60s with oldest 50s ago", () => {
-      const timestamps: Date[] = [];
-      // 29 calls in the last 30s
-      for (let i = 1; i <= 29; i++) {
-        timestamps.push(new Date(now.getTime() - i * 1000));
-      }
-      // 30th call 50s ago
-      timestamps.push(new Date(now.getTime() - 50 * 1000));
-
-      const res = rateLimit(timestamps, now);
-      expect(res).toEqual({ ok: false, retryAfterS: 10 });
+    it("allows the 120th call (119 counted in the last 60 s)", () => {
+      expect(rateLimit({ recent: calls(119), dayCount: 119, dayEdge: null }, now)).toEqual({ ok: true });
     });
 
-    it("blocks 1000 calls in 24h", () => {
-      const timestamps: Date[] = [];
-      // 999 calls in last hour
-      for (let i = 1; i <= 999; i++) {
-        timestamps.push(new Date(now.getTime() - i * 2000));
-      }
-      // 1000th call 80,000s ago
-      timestamps.push(new Date(now.getTime() - 80000 * 1000));
+    it("blocks the 121st call; retry = 60 − age of the 120th newest, rounded up", () => {
+      // 119 calls in the last ~48 s, and the 120th (oldest) one 50 s ago
+      const recent = [...calls(119), ago(50)];
+      expect(rateLimit({ recent, dayCount: 120, dayEdge: null }, now)).toEqual({ ok: false, retryAfterS: 10 });
+    });
 
-      const res = rateLimit(timestamps, now);
-      // 86400 - 80000 = 6400
-      expect(res).toEqual({ ok: false, retryAfterS: 6400 });
+    it("ignores calls older than 60 s in the minute window", () => {
+      const recent = [...calls(119), ago(61), ago(70)];
+      expect(rateLimit({ recent, dayCount: 121, dayEdge: null }, now)).toEqual({ ok: true });
+    });
+
+    it("rounds a fractional retry up and never returns less than 1 s", () => {
+      const recent = [...calls(119, 0.1), ago(59.5)];
+      expect(rateLimit({ recent, dayCount: 120, dayEdge: null }, now)).toEqual({ ok: false, retryAfterS: 1 });
+      const recent2 = [...calls(119, 0.1), ago(20.2)];
+      expect(rateLimit({ recent: recent2, dayCount: 120, dayEdge: null }, now)).toEqual({
+        ok: false,
+        retryAfterS: 40,
+      });
+    });
+
+    it("allows 2999 calls in 24 h", () => {
+      expect(rateLimit({ recent: [], dayCount: 2999, dayEdge: null }, now)).toEqual({ ok: true });
+    });
+
+    it("blocks at 3000 calls in 24 h; retry = until the 3000th newest leaves the window", () => {
+      // 86400 − 80000 = 6400
+      expect(rateLimit({ recent: [], dayCount: 3000, dayEdge: ago(80000) }, now)).toEqual({
+        ok: false,
+        retryAfterS: 6400,
+      });
+    });
+
+    it("counts beyond 1000 rows (no PostgREST row cap): 2500 in 24 h is still ok", () => {
+      expect(rateLimit({ recent: calls(10), dayCount: 2500, dayEdge: null }, now)).toEqual({ ok: true });
+    });
+
+    it("checks the minute window before the day window", () => {
+      const recent = [...calls(119), ago(50)];
+      expect(rateLimit({ recent, dayCount: 3000, dayEdge: ago(80000) }, now)).toEqual({
+        ok: false,
+        retryAfterS: 10,
+      });
     });
   });
 
@@ -114,11 +137,31 @@ describe("domain/keys", () => {
     expect(tools).not.toContain("add_money_entry");
     expect(tools).not.toContain("list_expenses");
     expect(visibleAuditTools(["money:read"])).toContain("add_money_entry");
+    expect(visibleAuditTools(["money:read"])).toContain("import_ious");
+    expect(tools).not.toContain("add_link");
+    // links:write rows (add_link, update_link) are visible to any links-scoped key
+    const linkTools = visibleAuditTools(["links:read", "activity:read"]);
+    expect(linkTools).toContain("add_link");
+    expect(linkTools).toContain("update_link");
+    expect(linkTools).not.toContain("add_tasks");
+  });
+
+  it("maps the V13 write tools to their write scopes", () => {
+    expect(SCOPES).toContain("links:write");
+    expect(TOOL_SCOPE.add_link).toBe("links:write");
+    expect(TOOL_SCOPE.update_link).toBe("links:write");
+    expect(TOOL_SCOPE.add_tasks).toBe("tasks:write");
+    expect(TOOL_SCOPE.move_unfinished).toBe("tasks:write");
+    expect(TOOL_SCOPE.add_expenses).toBe("money:write");
+    expect(TOOL_SCOPE.import_ious).toBe("money:write");
+    expect(TOOL_SCOPE.update_tracker_item).toBe("trackers:write");
+    // still no delete tools
+    expect(Object.keys(TOOL_SCOPE).some((t) => t.startsWith("delete_"))).toBe(false);
   });
 
   it("has a scope entry (or null for whoami) for every tool", () => {
     const allTools = Object.keys(TOOL_SCOPE) as ToolName[];
-    expect(allTools.length).toBe(41);
+    expect(allTools.length).toBe(59);
 
     for (const tool of allTools) {
       const scope = TOOL_SCOPE[tool];
