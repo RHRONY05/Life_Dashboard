@@ -2,6 +2,13 @@ import { test } from "@playwright/test";
 import * as path from "path";
 import * as fs from "fs";
 
+interface OverflowEntry {
+  tag: string;
+  cls: string;
+  w: number;
+  right: number;
+}
+
 const targetDir = "C:\\Users\\Asus\\.gemini\\antigravity\\brain\\a48678f9-0de3-47ec-a196-7b607899259f\\mobile_screenshots";
 
 test.use({
@@ -63,7 +70,7 @@ test("Capture mobile screenshots of all views", async ({ page }) => {
   const canvasDiag = await page.evaluate(() => {
     const tabbar = document.querySelector(".tabbar");
     const ecard = document.querySelector(".ecard");
-    const overflowing: any[] = [];
+    const overflowing: OverflowEntry[] = [];
     document.querySelectorAll("*").forEach((el) => {
       const r = el.getBoundingClientRect();
       if (r.right > 390.5 || r.width > 390.5) {
@@ -176,7 +183,7 @@ test("Capture mobile screenshots of all views", async ({ page }) => {
   await page.goto("/settings");
   await page.waitForLoadState("networkidle");
   const settingsDiag = await page.evaluate(() => {
-    const overflowing: any[] = [];
+    const overflowing: OverflowEntry[] = [];
     document.querySelectorAll("*").forEach((el) => {
       const r = el.getBoundingClientRect();
       if (r.right > 390.5 || r.width > 390.5) {
@@ -198,7 +205,7 @@ test("Capture mobile screenshots of all views", async ({ page }) => {
   await page.setViewportSize({ width: 357, height: 795 });
   await page.waitForTimeout(300);
   const settings357Diag = await page.evaluate(() => {
-    const overflowing: any[] = [];
+    const overflowing: OverflowEntry[] = [];
     document.querySelectorAll("*").forEach((el) => {
       const r = el.getBoundingClientRect();
       if (r.right > 357.5 || r.width > 357.5) {

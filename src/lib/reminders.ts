@@ -25,7 +25,7 @@ export async function processRemindersAndCleanup(
 ): Promise<CronResult> {
   const tz = process.env.APP_TIMEZONE || "Asia/Dhaka";
   const today = todayIn(new Date(), tz);
-  const appUrl = env.APP_URL || "https://life.rhrony05.me";
+  const appUrl = env.APP_URL || "https://dashboard.rhrony05.me";
 
   // 1. Fetch all active renewals with a date
   const { data: renewals, error: renewalsErr } = await admin

@@ -49,7 +49,7 @@ export function SettingsClient({
     return () => window.removeEventListener("hashchange", handleHashChange);
   }, []);
 
-  const appUrl = typeof window !== "undefined" ? window.location.origin : "https://life.rhrony05.me";
+  const appUrl = typeof window !== "undefined" ? window.location.origin : "https://dashboard.rhrony05.me";
 
   function handleCopyEndpoint() {
     navigator.clipboard.writeText(`${appUrl}/api/mcp`);

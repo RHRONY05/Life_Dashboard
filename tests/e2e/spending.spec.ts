@@ -35,8 +35,8 @@ test.describe("Spending E2E", () => {
     await page.locator("#monthly-budget-input").fill("8000");
     await page.getByRole("button", { name: "Save" }).click();
 
-    await expect(page.getByText("of ৳8,000 budget")).toBeVisible();
-    await expect(page.getByText("৳8,000 left")).toBeVisible();
+    await expect(page.getByText("of ৳8,000 budget").filter({ visible: true })).toBeVisible();
+    await expect(page.getByText("৳8,000 left").filter({ visible: true })).toBeVisible();
 
     // 2. Type 120, pick Food, press Enter
     const amountInput = page.locator(".quick input[type='number']");
@@ -45,7 +45,7 @@ test.describe("Spending E2E", () => {
     await amountInput.press("Enter");
 
     // Expect row under Today and tiles updated
-    await expect(page.getByText("৳7,880 left")).toBeVisible();
+    await expect(page.getByText("৳7,880 left").filter({ visible: true })).toBeVisible();
     await expect(page.locator(".day-head b.num")).toContainText("৳120");
 
     // 3. Type 40, pick Transport, press Enter
@@ -55,7 +55,7 @@ test.describe("Spending E2E", () => {
 
     // Total today becomes ৳160
     await expect(page.locator(".day-head b.num")).toContainText("৳160");
-    await expect(page.getByText("৳7,840 left")).toBeVisible();
+    await expect(page.getByText("৳7,840 left").filter({ visible: true })).toBeVisible();
 
     // 4. Edit the first spend (most recently added: Transport ৳40) to 150
     // Click more button on first spend

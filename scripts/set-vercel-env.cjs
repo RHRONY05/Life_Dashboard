@@ -54,7 +54,7 @@ async function main() {
   // Also APP_URL
   variables.push({
     key: "APP_URL",
-    value: "https://life.rhrony05.me",
+    value: "https://dashboard.rhrony05.me",
     target: ["production", "preview"],
     type: "plain",
   });
