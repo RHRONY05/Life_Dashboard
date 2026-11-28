@@ -212,7 +212,7 @@ Tools in `src/lib/agent/tools.ts` are touched by V11–V14, so those run one at 
   - **Tests:** e2e MCP cases; read-only key sees them, cannot write.
   - **Docs:** `05` (scopes table, tools), `04` if a service changes.
 
-- [ ] **V13 Assistant can do everything Rony does (no delete)** — build: Opus 5.5 (all of it: one builder, since every tool lands in tools.ts) · review: Sonnet 5.5 — in progress
+- [x] **V13 Assistant can do everything Rony does (no delete)** — build: Opus 5.5 · review: Sonnet 5.5 (2026-11-28: 18 tools, write implies read, audit never changes results)
   - Today: `move_unfinished` (older/yesterday → today, like the button), `reorder_task` (position within day/list), `rename_list`, `reorder_list`.
   - Trackers: `update_tracker` (name, description, archived), `update_tracker_item` (title, url, note, group).
   - Money: `update_money_entry`, `settle_person`, `rename_person`, `import_ious` (pasted notes text, same parser and duplicate rule as the UI), `update_expense`, `set_budget`, `update_payment_todo`, `undo_payment_paid`.
@@ -223,7 +223,7 @@ Tools in `src/lib/agent/tools.ts` are touched by V11–V14, so those run one at 
   - **Tests:** e2e MCP case per tool, incl. scope denial; unit tests for any new domain logic.
   - **Docs:** `05`, `04`, `07` (rate limit), `docs/agents.md`.
 
-- [ ] **V14 Delete permission Rony controls** — build: Opus 5.5 (backend), Antigravity Neon (Settings UI) · review: Sonnet 5.5 + Hydrogen (UI)
+- [x] **V14 Delete permission Rony controls** (2026-11-29: 12 delete tools, PATCH /api/keys/[id], Settings editor with confirm; fixed duplicate New key button) — build: Opus 5.5 (backend), Antigravity Neon (Settings UI) · review: Sonnet 5.5 + Hydrogen (UI)
   - Scopes `tasks:delete`, `trackers:delete`, `money:delete`, `renewals:delete`, `links:delete`, `notes:delete`: **never on by default**, shown in a separate red "Allow deleting" group in the key dialog.
   - Delete tools calling the existing services: `delete_task`, `delete_list`, `clear_done_in_list`, `delete_tracker`, `delete_tracker_item`, `delete_money_entry`, `delete_person`, `delete_expense`, `delete_payment_todo`, `delete_renewal`, `delete_link`, `delete_note`. Replace the hard agent block in `deleteRenewal` with `assertScope(…:delete)`.
   - `PATCH /api/keys/[id]` `{ scopes }` + a scope editor in Settings → API keys, so Rony can switch delete on/off on an existing key at any time (takes effect on the next call).
@@ -256,7 +256,7 @@ Tools in `src/lib/agent/tools.ts` are touched by V11–V14, so those run one at 
   - `docs/learn/testing-types.md` in Rony's 4-question format, with one real example from this repo per test type.
   - **Docs:** `09-TESTING.md`, `02` (dev deps).
 
-- [ ] **V16c Small follow-ups found during M6**
+- [x] **V16c Small follow-ups found during M6** (2026-11-29: WebKit cause = leftover tasks behind See more; renewal year bug fixed; e2e safety guards)
   - Today input: text typed before React hydrates is dropped (a few hundred ms after first paint). Keep the typed value on hydration (e.g. read the DOM value on mount) or show the input disabled until hydrated.
   - Mutation score of `src/lib/domain/audit.ts` is 29% (232 mutants not even covered): add tests for `sanitiseArgs` and `summarise`, since they keep secrets out of the Activity log. Also raise renewals.ts (75%) and trackers.ts (74%).
   - Remove dead code in `parseIouText` found by Stryker (money.ts unreachable `- ` branch and duplicate `no_amount` guard), keeping behaviour identical.
