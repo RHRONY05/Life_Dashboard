@@ -1,4 +1,14 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+
+// SSR renders the inputs before React hydrates. Text typed in that gap is wiped
+// when hydration resets the controlled input, and the Enter key is never handled.
+// WebKit (slower hydration) hits the gap; wait until React has attached to the input.
+async function waitForHydration(page: Page) {
+  await page.waitForFunction(() => {
+    const el = document.querySelector('input[placeholder="Add a task…"]');
+    return !!el && Object.keys(el).some((k) => k.startsWith("__reactProps"));
+  });
+}
 
 test.describe("Today Board E2E", () => {
   test("desktop board loads columns, adds task, ticks done, and moves to tomorrow", async ({
@@ -9,6 +19,7 @@ test.describe("Today Board E2E", () => {
 
     await page.goto("/");
     await page.waitForLoadState("networkidle");
+    await waitForHydration(page);
 
     // Check headings
     await expect(page.locator("main").getByRole("heading", { name: "TODAY" })).toBeVisible();
@@ -67,6 +78,7 @@ test.describe("Today Board E2E", () => {
 
     await page.goto("/");
     await page.waitForLoadState("networkidle");
+    await waitForHydration(page);
 
     // Add a task in Tomorrow
     const tmrwInput = page.locator(".col").nth(2).getByPlaceholder(/Add a task/i);
@@ -117,6 +129,7 @@ test.describe("Today Board E2E", () => {
 
     await page.goto("/");
     await page.waitForLoadState("networkidle");
+    await waitForHydration(page);
 
     // Check DaySwitcher buttons
     const switcher = page.locator(".seg.block");
@@ -143,6 +156,7 @@ test.describe("Today Board E2E", () => {
 
     await page.goto("/");
     await page.waitForLoadState("networkidle");
+    await waitForHydration(page);
 
     const todayInput = page.getByPlaceholder("Add a task…").first();
     const timestamp = Date.now();
