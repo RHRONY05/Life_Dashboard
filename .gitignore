@@ -9,6 +9,8 @@
 /test-results
 /playwright/.auth
 tests/.outbox
+/reports
+/.stryker-tmp
 
 # Build artifacts
 tsconfig.tsbuildinfo
