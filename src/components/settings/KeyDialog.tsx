@@ -28,6 +28,7 @@ const AGENT_PRESETS: Record<string, Scope[]> = {
     "links:read",
     "notes:read",
     "notes:write",
+    "activity:read",
   ],
   Antigravity: [
     "tasks:read",
@@ -38,6 +39,7 @@ const AGENT_PRESETS: Record<string, Scope[]> = {
     "renewals:write",
     "money:read",
     "links:read",
+    "activity:read",
   ],
   "Claude Code": [
     "tasks:read",
@@ -48,6 +50,7 @@ const AGENT_PRESETS: Record<string, Scope[]> = {
     "renewals:write",
     "money:read",
     "links:read",
+    "activity:read",
   ],
 };
 
@@ -58,6 +61,7 @@ const DEFAULT_SCOPES: Scope[] = [
   "renewals:read",
   "links:read",
   "notes:read",
+  "activity:read",
 ];
 
 export function KeyDialog({ open, onClose, onCreated }: KeyDialogProps) {
@@ -409,6 +413,22 @@ export function KeyDialog({ open, onClose, onCreated }: KeyDialogProps) {
                       className={`check ${scopes.includes("links:read") ? "on" : ""}`}
                     >
                       {scopes.includes("links:read") && <Check className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                  <div className="c text-ink-3">—</div>
+
+                  {/* Activity log */}
+                  <div>Activity log</div>
+                  <div className="c">
+                    <button
+                      type="button"
+                      onClick={() => toggleScope("activity:read")}
+                      role="checkbox"
+                      aria-checked={scopes.includes("activity:read")}
+                      aria-label="Activity log read scope"
+                      className={`check ${scopes.includes("activity:read") ? "on" : ""}`}
+                    >
+                      {scopes.includes("activity:read") && <Check className="w-3.5 h-3.5" />}
                     </button>
                   </div>
                   <div className="c text-ink-3">—</div>

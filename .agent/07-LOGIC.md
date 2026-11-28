@@ -256,7 +256,7 @@ Parse `itemsText` line by line: trim; skip empty lines; `## <text>` sets the cur
 - `generateKey(bytes: Uint8Array /* 32 */)` = `"ld_" + base64url(bytes)` with no padding → 46 chars.
 - `keyPrefix(key)` = first 11 chars. `hashKey(key)` = SHA-256 hex (`node:crypto`).
 - `looksLikeKey(s)` = `/^ld_[A-Za-z0-9_-]{43}$/`.
-- `SCOPES` = the 11 scopes in 05 §3 (38 tools), and `TOOL_SCOPE: Record<ToolName, Scope | null>`.
+- `SCOPES` = the 12 scopes in 05 §3 (41 tools), and `TOOL_SCOPE: Record<ToolName, Scope | null>`.
 - `rateLimit(timestamps: Date[] /* counted rows, last 24 h */, now)` → `{ ok: true } | { ok: false, retryAfterS }`: block when `count(last 60 s) ≥ 30` (retry = 60 − age of the oldest of those, rounded up) or `count(last 24 h) ≥ 1000` (retry = time until the oldest leaves the 24 h window).
 
 Worked examples (exact, for the tests):

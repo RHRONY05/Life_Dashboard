@@ -579,4 +579,155 @@ test.describe("MCP Server E2E (Streamable HTTP)", () => {
     expect(textOf(pastSchedule)).toMatch(/^past_date:/);
     await trackerClient.close();
   });
+
+  test("Case 9: V12 read tools (list_expenses, get_iou_reminder, get_activity) and the activity:read scope", async ({ baseURL }) => {
+    type ToolRes = { isError?: boolean; content?: Array<{ type: string; text?: string }> };
+    const textOf = (r: unknown) => (r as ToolRes).content?.[0]?.text ?? "";
+    const connect = async (secret: string) => {
+      const c = new Client({ name: "v12-client", version: "1.0.0" });
+      await c.connect(
+        new StreamableHTTPClientTransport(new URL(`${baseURL}/api/mcp`), {
+          requestInit: { headers: { Authorization: `Bearer ${secret}` } },
+        })
+      );
+      return c;
+    };
+    const call = (c: Client, name: string, args: Record<string, unknown> = {}) =>
+      c.callTool({ name, arguments: args });
+
+    const secret = await createTestAgentKey("V12 Agent", ["money:read", "money:write", "activity:read"]);
+    const client = await connect(secret);
+
+    const tools = (await client.listTools()).tools.map((t) => t.name);
+    expect(tools).toEqual(expect.arrayContaining(["list_expenses", "get_iou_reminder", "get_activity"]));
+
+    // Month helpers based on the app's own "today" so the test works at month boundaries
+    const today = parseContent(await call(client, "whoami")).today as string;
+    const currentMonth = today.slice(0, 7);
+    const [y, m] = currentMonth.split("-").map(Number);
+    const past = new Date(Date.UTC(y, m - 1 - 2, 10));
+    const pastMonth = `${past.getUTCFullYear()}-${String(past.getUTCMonth() + 1).padStart(2, "0")}`;
+
+    await call(client, "add_expense", { amount: 300, category: "bills", note: "Old internet", spentOn: `${pastMonth}-10` });
+    await call(client, "add_expense", { amount: 120, category: "food", note: "Lunch biryani" });
+    await call(client, "add_expense", { amount: 40, category: "transport", note: "Rickshaw" });
+
+    // default = this month
+    const cur = parseContent(await call(client, "list_expenses"));
+    expect(cur.month).toBe(currentMonth);
+    expect(cur.expenses.map((e: { note: string }) => e.note).sort()).toEqual(["Lunch biryani", "Rickshaw"]);
+    expect(cur.total).toBe(160);
+    expect(cur.count).toBe(2);
+    expect(cur.truncated).toBe(false);
+
+    // past month
+    const old = parseContent(await call(client, "list_expenses", { month: pastMonth }));
+    expect(old.expenses).toHaveLength(1);
+    expect(old.expenses[0].note).toBe("Old internet");
+    expect(old.total).toBe(300);
+
+    // search (all time when no month), category filter, limit
+    const found = parseContent(await call(client, "list_expenses", { query: "internet" }));
+    expect(found.month).toBeNull();
+    expect(found.expenses).toHaveLength(1);
+    const cat = parseContent(await call(client, "list_expenses", { category: "transport" }));
+    expect(cat.expenses).toHaveLength(1);
+    expect(cat.expenses[0].category).toBe("transport");
+    const limited = parseContent(await call(client, "list_expenses", { limit: 1 }));
+    expect(limited.expenses).toHaveLength(1);
+    expect(limited.truncated).toBe(true);
+    expect(limited.total).toBe(160);
+
+    // month + query together
+    const monthQuery = parseContent(await call(client, "list_expenses", { month: currentMonth, query: "biryani" }));
+    expect(monthQuery.expenses).toHaveLength(1);
+    const pastQuery = parseContent(await call(client, "list_expenses", { month: pastMonth, query: "biryani" }));
+    expect(pastQuery.expenses).toHaveLength(0);
+
+    // future / malformed month
+    const future = await call(client, "list_expenses", { month: "2999-01" });
+    expect(future.isError).toBe(true);
+    expect(textOf(future)).toMatch(/^invalid_input:/);
+    const badMonth = await call(client, "list_expenses", { month: "last month" });
+    expect(badMonth.isError).toBe(true);
+    expect(textOf(badMonth)).toMatch(/^invalid_input:/);
+
+    // get_iou_reminder
+    await call(client, "add_money_entry", { personName: "Rim", kind: "lent", amount: 100 });
+    const reminder = parseContent(await call(client, "get_iou_reminder", { personName: "rim" }));
+    expect(reminder.person.name).toBe("Rim");
+    expect(reminder.person.balance).toBe(100);
+    expect(reminder.text).toContain("Rim");
+    const wildcard = await call(client, "get_iou_reminder", { personName: "R*" });
+    expect(wildcard.isError).toBe(true);
+    expect(textOf(wildcard)).toMatch(/^not_found:/);
+    await call(client, "add_money_entry", { personName: "Rim", kind: "received", amount: 100 });
+    const settled = await call(client, "get_iou_reminder", { personName: "Rim" });
+    expect(settled.isError).toBe(true);
+    expect(textOf(settled)).toMatch(/^conflict: already_settled/);
+
+    // get_activity: newest first, no args, filters
+    const act = parseContent(await call(client, "get_activity", { limit: 5 }));
+    expect(act.entries).toHaveLength(5);
+    expect(Object.keys(act.entries[0]).sort()).toEqual(
+      expect.arrayContaining(["at", "durationMs", "keyName", "result", "summary", "tool"])
+    );
+    expect(act.entries[0]).not.toHaveProperty("args");
+    expect(act.entries[0].tool).toBe("get_iou_reminder");
+    expect(act.entries[0].error).toMatch(/^conflict/);
+    const byKey = parseContent(await call(client, "get_activity", { keyName: "V12 Agent", limit: 100 }));
+    expect(byKey.entries.every((e: { keyName: string }) => e.keyName === "V12 Agent")).toBe(true);
+    const ci = parseContent(await call(client, "get_activity", { keyName: "v12 agent", limit: 100 }));
+    expect(ci.entries.length).toBeGreaterThan(0);
+    const none = parseContent(await call(client, "get_activity", { keyName: "Nobody" }));
+    expect(none.entries).toEqual([]);
+    const later = parseContent(await call(client, "get_activity", { since: "2999-01-01T00:00:00Z" }));
+    expect(later.entries).toEqual([]);
+    const badLimit = await call(client, "get_activity", { limit: 500 });
+    expect(badLimit.isError).toBe(true);
+    expect(textOf(badLimit)).toMatch(/^invalid_input:/);
+    await client.close();
+
+    // A money:read key without activity:read neither sees nor can call get_activity, and cannot write
+    const noActivity = await connect(await createTestAgentKey("V12 No Activity", ["money:read"]));
+    const names = (await noActivity.listTools()).tools.map((t) => t.name);
+    expect(names).toContain("list_expenses");
+    expect(names).toContain("get_iou_reminder");
+    expect(names).not.toContain("get_activity");
+    expect(names).not.toContain("add_expense");
+    let blocked = false;
+    try {
+      const r = await call(noActivity, "get_activity");
+      blocked = r.isError === true;
+    } catch {
+      blocked = true;
+    }
+    expect(blocked).toBe(true);
+    let writeBlocked = false;
+    try {
+      const r = await call(noActivity, "add_expense", { amount: 5, category: "food" });
+      writeBlocked = r.isError === true;
+    } catch {
+      writeBlocked = true;
+    }
+    expect(writeBlocked).toBe(true);
+    await noActivity.close();
+
+    // A tasks:read + activity:read key must not see the money rows written by the V12 agent
+    const tasksActivity = await connect(await createTestAgentKey("V12 Tasks Activity", ["tasks:read", "activity:read"]));
+    await call(tasksActivity, "get_board");
+    const visible = parseContent(await call(tasksActivity, "get_activity", { limit: 100 }));
+    const seenTools = new Set(visible.entries.map((e: { tool: string }) => e.tool));
+    expect(seenTools.has("get_board")).toBe(true);
+    for (const t of ["add_money_entry", "add_expense", "list_expenses", "get_iou_reminder"]) {
+      expect(seenTools.has(t)).toBe(false);
+    }
+    await tasksActivity.close();
+
+    // A tasks-only key sees none of the three
+    const tasksOnly = await connect(await createTestAgentKey("V12 Tasks Only", ["tasks:read"]));
+    const taskNames = (await tasksOnly.listTools()).tools.map((t) => t.name);
+    for (const n of ["list_expenses", "get_iou_reminder", "get_activity"]) expect(taskNames).not.toContain(n);
+    await tasksOnly.close();
+  });
 });

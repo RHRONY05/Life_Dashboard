@@ -11,11 +11,11 @@ export function escapeLike(value: string): string {
 }
 
 /** Keeps only the rows whose `field` equals `value` (trimmed, case-insensitive). */
-export function exactNameMatches<T extends Record<string, unknown>>(
+export function exactNameMatches<T extends object>(
   rows: T[] | null | undefined,
   field: keyof T & string,
   value: string
 ): T[] {
   const wanted = value.trim().toLowerCase();
-  return (rows ?? []).filter((r) => String(r[field] ?? "").trim().toLowerCase() === wanted);
+  return (rows ?? []).filter((r) => String((r as Record<string, unknown>)[field] ?? "").trim().toLowerCase() === wanted);
 }

@@ -346,6 +346,15 @@ export async function getPersonReminder(
   ctx: Ctx,
   personId: string
 ): Promise<{ text: string; task: { title: string } }> {
+  const { text, task } = await getPersonReminderWithPerson(ctx, personId);
+  return { text, task };
+}
+
+/** Same as getPersonReminder, plus the person it already loaded (used by the agent tool). */
+export async function getPersonReminderWithPerson(
+  ctx: Ctx,
+  personId: string
+): Promise<{ text: string; task: { title: string }; person: PersonDto }> {
   assertScope(ctx, "money:read");
 
   const { person, entries } = await getPersonEntries(ctx, personId);
@@ -358,7 +367,7 @@ export async function getPersonReminder(
   const text = person.balance > 0 ? reminderText(person.name, person.balance, since) : "";
   const task = reminderTask(person.name, person.balance);
 
-  return { text, task };
+  return { text, task, person };
 }
 
 export interface ImportLineWithExisting extends ImportLine {

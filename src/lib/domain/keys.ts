@@ -37,6 +37,9 @@ export type ToolName =
   | "mark_renewed"
   | "mark_ended"
   | "list_links"
+  | "list_expenses"
+  | "get_iou_reminder"
+  | "get_activity"
   | "list_notes"
   | "get_note"
   | "create_note"
@@ -77,6 +80,9 @@ export const TOOL_SCOPE: Record<ToolName, Scope | null> = {
   mark_renewed: "renewals:write",
   mark_ended: "renewals:write",
   list_links: "links:read",
+  list_expenses: "money:read",
+  get_iou_reminder: "money:read",
+  get_activity: "activity:read",
   list_notes: "notes:read",
   get_note: "notes:read",
   create_note: "notes:write",
@@ -84,6 +90,20 @@ export const TOOL_SCOPE: Record<ToolName, Scope | null> = {
   replace_note_section: "notes:write",
   update_note: "notes:write",
 };
+
+/**
+ * Tool names whose Activity rows a key may read via get_activity: "auth" and scope-less tools,
+ * plus every tool in a scope family (tasks:, money:, ...) the key holds at least one scope of.
+ * The owner (Settings UI) is not filtered.
+ */
+export function visibleAuditTools(scopes: readonly Scope[]): string[] {
+  const families = new Set(scopes.map((s) => s.split(":")[0]));
+  const tools = (Object.keys(TOOL_SCOPE) as ToolName[]).filter((t) => {
+    const scope = TOOL_SCOPE[t];
+    return scope === null || families.has(scope.split(":")[0]);
+  });
+  return ["auth", ...tools];
+}
 
 /**
  * Generates an API key: "ld_" + 32 bytes base64url (43 chars) = 46 chars total.

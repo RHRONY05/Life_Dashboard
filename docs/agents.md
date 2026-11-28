@@ -64,9 +64,9 @@ Configure in your agent's settings or MCP connection manager:
 
 | Agent | Purpose | Recommended Scopes |
 |---|---|---|
-| **Muse** | Daily planning, habits, money logging, and notes | `tasks:read`, `tasks:write`, `trackers:read`, `trackers:write`, `money:read`, `money:write`, `renewals:read`, `links:read`, `notes:read`, `notes:write` |
-| **Antigravity** | Architecture, trackers, automation, system tasks | `tasks:read`, `tasks:write`, `trackers:read`, `trackers:write`, `renewals:read`, `renewals:write`, `money:read`, `links:read` |
-| **Claude Code** | Terminal coding, task execution, tracker updates | `tasks:read`, `tasks:write`, `trackers:read`, `trackers:write`, `renewals:read`, `renewals:write`, `money:read`, `links:read` |
+| **Muse** | Daily planning, habits, money logging, and notes | `tasks:read`, `tasks:write`, `trackers:read`, `trackers:write`, `money:read`, `money:write`, `renewals:read`, `links:read`, `notes:read`, `notes:write`, `activity:read` |
+| **Antigravity** | Architecture, trackers, automation, system tasks | `tasks:read`, `tasks:write`, `trackers:read`, `trackers:write`, `renewals:read`, `renewals:write`, `money:read`, `links:read`, `activity:read` |
+| **Claude Code** | Terminal coding, task execution, tracker updates | `tasks:read`, `tasks:write`, `trackers:read`, `trackers:write`, `renewals:read`, `renewals:write`, `money:read`, `links:read`, `activity:read` |
 
 ---
 

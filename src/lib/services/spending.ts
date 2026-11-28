@@ -225,6 +225,52 @@ export async function listExpenses(
   };
 }
 
+/**
+ * Agent view of the Spending list (V12 list_expenses): flat, newest first.
+ * month (YYYY-MM, no future) limits to that month; with only a query it searches all time like the UI.
+ * With neither, the current month. total = sum of ALL matches, expenses is cut to limit.
+ */
+export async function listMonthExpenses(
+  ctx: Ctx,
+  opts: { month?: string; query?: string; category?: SpendingCategory; limit?: number } = {},
+  clock = new Date()
+): Promise<{
+  month: string | null;
+  expenses: ExpenseDto[];
+  total: number;
+  count: number;
+  truncated: boolean;
+}> {
+  assertScope(ctx, "money:read");
+
+  const currentMonth = todayIn(clock, APP_TIMEZONE).slice(0, 7);
+  const hasQuery = Boolean(opts.query && opts.query.trim());
+  const month = opts.month ?? (hasQuery ? null : currentMonth);
+  if (month && month > currentMonth) {
+    throw new InvalidInputError("Future month is not allowed");
+  }
+
+  const res = await listExpenses(
+    ctx,
+    { month: month ?? undefined, q: opts.query, limitDays: 400 },
+    14,
+    clock
+  );
+
+  let all = res.days.flatMap((d) => d.expenses);
+  if (month) all = all.filter((e) => e.spentOn.startsWith(month));
+  if (opts.category) all = all.filter((e) => e.category === opts.category);
+
+  const limit = opts.limit ?? 100;
+  return {
+    month,
+    expenses: all.slice(0, limit),
+    total: all.reduce((sum, e) => sum + e.amount, 0),
+    count: all.length,
+    truncated: all.length > limit,
+  };
+}
+
 export async function listAllExpensesForExport(
   ctx: Ctx
 ): Promise<SpendingCsvRow[]> {
