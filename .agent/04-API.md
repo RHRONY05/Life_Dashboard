@@ -42,7 +42,7 @@ Output (built by `domain/board.ts`, 07 §2):
 The Today page calls this when the client refetches (midnight / tab visible again). The first render calls the service directly.
 
 ### `POST /api/tasks`
-Input: `{ title: string (1–200, trimmed), note?: string (≤1000) }` plus **exactly one** of `dueOn: DayRef` (must resolve to **today or later**; 400 otherwise, no adding to the past) or `listId: uuid`.
+Input: `{ title: string (1–200, trimmed), note?: string (≤1000) }` plus **exactly one** of `dueOn: DayRef` (must resolve to **today or later**; 400 `invalid_input` with `details.reason = "past_date"` otherwise, no adding to the past; the same 400 for moving a task to a past day) or `listId: uuid`.
 Output: `Task` (201).
 
 ### `PATCH /api/tasks/[id]`
@@ -178,6 +178,7 @@ Spending columns: `date,category,amount_bdt,note,created_by` (oldest first). IOU
 Input: `{ name, category, project?, manageUrl?, amount?: number|null (≥0, 2 decimals), currency, cycle, renewsOn?: YYYY-MM-DD, autoRenew?: boolean, remindDaysBefore?: int 0–60, notes? }`. `renewsOn` is required unless `cycle = "free"`. Past dates are allowed (the item shows as overdue).
 Output: `Renewal` (201).
 ### `PATCH /api/renewals/[id]`: any field above → `Renewal`
+If the change leaves a non-`free` cycle without a `renewsOn` (or sets an impossible date) → 400 `invalid_input`.
 ### `DELETE /api/renewals/[id]` → 204
 ### `POST /api/renewals/[id]/renewed` → `Renewal` with `renewsOn` advanced one cycle (07 §4). For `one_time`/`free` → 409 `not_recurring`. For an ended item → 409 `ended`.
 ### `POST /api/renewals/[id]/ended` → `Renewal` (`status = "ended"`)

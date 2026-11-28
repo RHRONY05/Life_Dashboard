@@ -180,6 +180,10 @@ export const AgentUpdateNoteSchema = z
   })
   .refine((data) => data.title !== undefined || data.markdown !== undefined, {
     message: "At least one of title or markdown must be provided",
+  })
+  .refine((data) => data.markdown === undefined || !!data.expectedUpdatedAt, {
+    message: "expectedUpdatedAt is required when markdown is provided (pass updatedAt from get_note)",
+    path: ["expectedUpdatedAt"],
   });
 
 // ============ Trackers ============

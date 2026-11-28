@@ -1,4 +1,5 @@
 import { Ctx, assertScope } from "@/lib/ctx";
+import { escapeLike, exactNameMatches } from "@/lib/domain/like";
 import { Database } from "@/types/database";
 import { CreateListInput, TaskDto, TaskListDto, UpdateListInput } from "@/lib/schemas";
 import { ConflictError, NotFoundError } from "@/lib/errors";
@@ -105,15 +106,15 @@ export async function createList(
   }
 
   // 2. Duplicate name check (case-insensitive)
-  const { data: duplicate, error: dupErr } = await ctx.db
+  const { data: dupRows, error: dupErr } = await ctx.db
     .from("task_lists")
-    .select("id")
+    .select("id, name")
     .eq("user_id", ctx.userId)
-    .ilike("name", input.name)
-    .maybeSingle();
+    .ilike("name", escapeLike(input.name))
+    .limit(20);
 
   if (dupErr) throw dupErr;
-  if (duplicate) {
+  if (exactNameMatches(dupRows, "name", input.name).length > 0) {
     throw new ConflictError("LIST_NAME_EXISTS", "You already have a list with that name.");
   }
 
@@ -173,15 +174,16 @@ export async function updateList(
   if ("name" in input && input.name) {
     const trimmed = input.name.trim();
     // Check duplicate name on other lists
-    const { data: dup } = await ctx.db
+    const { data: dupRows, error: dupErr } = await ctx.db
       .from("task_lists")
-      .select("id")
+      .select("id, name")
       .eq("user_id", ctx.userId)
       .neq("id", id)
-      .ilike("name", trimmed)
-      .maybeSingle();
+      .ilike("name", escapeLike(trimmed))
+      .limit(20);
 
-    if (dup) {
+    if (dupErr) throw dupErr;
+    if (exactNameMatches(dupRows, "name", trimmed).length > 0) {
       throw new ConflictError("LIST_NAME_EXISTS", "You already have a list with that name.");
     }
 

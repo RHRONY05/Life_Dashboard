@@ -1,4 +1,5 @@
 import { Ctx, assertScope } from "@/lib/ctx";
+import { escapeLike, exactNameMatches } from "@/lib/domain/like";
 import { Database } from "@/types/database";
 import {
   CreateEntryInput,
@@ -216,14 +217,16 @@ export async function createEntry(
     .from("people")
     .select("*")
     .eq("user_id", ctx.userId)
-    .ilike("name", trimmedName);
+    .ilike("name", escapeLike(trimmedName))
+    .limit(20);
 
   if (searchError) throw searchError;
 
   let personRow: PersonRow;
 
-  if (existingPeople && existingPeople.length > 0) {
-    personRow = existingPeople[0];
+  const exactPeople = exactNameMatches(existingPeople, "name", trimmedName);
+  if (exactPeople.length > 0) {
+    personRow = exactPeople[0];
   } else {
     const { data: newPerson, error: insertPersonError } = await ctx.db
       .from("people")
@@ -517,13 +520,14 @@ export async function renamePerson(
   // Check if another person already exists with this name (case-insensitive)
   const { data: duplicates, error: dupError } = await ctx.db
     .from("people")
-    .select("id")
+    .select("id, name")
     .eq("user_id", ctx.userId)
-    .ilike("name", trimmedName)
-    .neq("id", personId);
+    .ilike("name", escapeLike(trimmedName))
+    .neq("id", personId)
+    .limit(20);
 
   if (dupError) throw dupError;
-  if (duplicates && duplicates.length > 0) {
+  if (exactNameMatches(duplicates, "name", trimmedName).length > 0) {
     throw new ConflictError("Person with this name already exists");
   }
 

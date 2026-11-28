@@ -1,4 +1,5 @@
 import { Ctx, assertScope } from "@/lib/ctx";
+import { escapeLike, exactNameMatches } from "@/lib/domain/like";
 import { Database } from "@/types/database";
 import {
   CreateTrackerInput,
@@ -109,15 +110,15 @@ export async function createTracker(
   const nameTrimmed = input.name.trim();
 
   // Check unique name case-insensitively for this user
-  const { data: existing, error: existErr } = await ctx.db
+  const { data: existingRows, error: existErr } = await ctx.db
     .from("trackers")
-    .select("id")
+    .select("id, name")
     .eq("user_id", ctx.userId)
-    .ilike("name", nameTrimmed)
-    .maybeSingle();
+    .ilike("name", escapeLike(nameTrimmed))
+    .limit(20);
 
   if (existErr) throw existErr;
-  if (existing) {
+  if (exactNameMatches(existingRows, "name", nameTrimmed).length > 0) {
     throw new ConflictError(
       "DUPLICATE_TRACKER_NAME",
       "You already have a tracker with this name"
@@ -306,14 +307,15 @@ export async function updateTracker(
   if (input.name !== undefined) {
     const trimmed = input.name.trim();
     if (trimmed.toLowerCase() !== tracker.name.toLowerCase()) {
-      const { data: existing } = await ctx.db
+      const { data: existingRows, error: existErr } = await ctx.db
         .from("trackers")
-        .select("id")
+        .select("id, name")
         .eq("user_id", ctx.userId)
-        .ilike("name", trimmed)
-        .maybeSingle();
+        .ilike("name", escapeLike(trimmed))
+        .limit(20);
 
-      if (existing) {
+      if (existErr) throw existErr;
+      if (exactNameMatches(existingRows, "name", trimmed).length > 0) {
         throw new ConflictError(
           "DUPLICATE_TRACKER_NAME",
           "You already have a tracker with this name"
@@ -610,7 +612,8 @@ export async function scheduleTrackerItem(
   input: ScheduleTrackerItemInput,
   todayParam?: string
 ): Promise<{ task: TaskDto }> {
-  assertScope(ctx, "tasks:write");
+  // The linked task is created/moved on the tracker's behalf, so trackers:write is enough.
+  assertScope(ctx, "trackers:write");
 
   const { data: item, error: fetchErr } = await ctx.db
     .from("tracker_items")
@@ -642,6 +645,7 @@ export async function scheduleTrackerItem(
   } catch (err) {
     if (err instanceof PastDateError) {
       throw new InvalidInputError("Cannot schedule a task in the past", {
+        reason: "past_date",
         field: "dueOn",
       });
     }

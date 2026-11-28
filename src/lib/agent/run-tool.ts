@@ -8,7 +8,7 @@ import { Scope } from "@/lib/schemas";
 import { rateLimit } from "@/lib/domain/keys";
 import { summarise } from "@/lib/domain/audit";
 import { recordAudit } from "@/lib/services/audit";
-import { ConflictError, NotFoundError } from "@/lib/errors";
+import { ConflictError, InvalidInputError, NotFoundError } from "@/lib/errors";
 import { PastDateError } from "@/lib/domain/dates";
 import { ZodType } from "zod";
 
@@ -172,6 +172,13 @@ export async function runTool<TInput, TOutput>(
       errText = `missing_scope: ${error.message}`;
     } else if (error instanceof NotFoundError) {
       errText = `not_found: ${error.message}`;
+    } else if (
+      error instanceof InvalidInputError &&
+      (error.details as { reason?: string } | undefined)?.reason === "past_date"
+    ) {
+      errText = "past_date: use today or later";
+    } else if (error instanceof InvalidInputError) {
+      errText = `invalid_input: ${error.message}`;
     } else if (error instanceof ConflictError) {
       errText = `conflict: ${error.reason || error.message}`;
     } else if (error instanceof PastDateError) {

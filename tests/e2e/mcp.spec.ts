@@ -411,4 +411,172 @@ test.describe("MCP Server E2E (Streamable HTTP)", () => {
 
     await readClient.close();
   });
+
+  test("Case 8: V11 fixes (invalid_input mapping, scopes, SDK validation, LIKE escaping, ambiguity)", async ({ baseURL }) => {
+    type ToolRes = { isError?: boolean; content?: Array<{ type: string; text?: string }> };
+    const textOf = (r: unknown) => (r as ToolRes).content?.[0]?.text ?? "";
+    const connect = async (secret: string) => {
+      const c = new Client({ name: "v11-client", version: "1.0.0" });
+      await c.connect(
+        new StreamableHTTPClientTransport(new URL(`${baseURL}/api/mcp`), {
+          requestInit: { headers: { Authorization: `Bearer ${secret}` } },
+        })
+      );
+      return c;
+    };
+    const call = (c: Client, name: string, args: Record<string, unknown>) =>
+      c.callTool({ name, arguments: args });
+
+    const secret = await createTestAgentKey("V11 Agent", [
+      "tasks:read",
+      "tasks:write",
+      "money:read",
+      "money:write",
+      "renewals:write",
+      "notes:read",
+      "notes:write",
+    ]);
+    const client = await connect(secret);
+
+    // Bug 8 + 4 (advertised schema stays informative) via tools/list
+    const tools = (await client.listTools()).tools;
+    const addExpenseTool = tools.find((t) => t.name === "add_expense")!;
+    expect(addExpenseTool.description).toContain("fun, giving or other");
+    const props = addExpenseTool.inputSchema.properties as Record<string, { type?: string; enum?: string[] }>;
+    expect(Object.keys(props)).toEqual(expect.arrayContaining(["amount", "category", "note", "spentOn"]));
+    expect(props.amount.type).toBe("integer");
+    expect(props.category.enum).toContain("giving");
+    expect(addExpenseTool.inputSchema.required).toEqual(expect.arrayContaining(["amount", "category"]));
+
+    // Bug 1: InvalidInputError -> invalid_input (not server_error)
+    const futureExpense = await call(client, "add_expense", { amount: 10, category: "food", spentOn: "2999-01-01" });
+    expect(futureExpense.isError).toBe(true);
+    expect(textOf(futureExpense)).toMatch(/^invalid_input:/);
+
+    const futureMoney = await call(client, "add_money_entry", {
+      personName: "Future Fred",
+      kind: "lent",
+      amount: 10,
+      occurredOn: "2999-01-01",
+    });
+    expect(futureMoney.isError).toBe(true);
+    expect(textOf(futureMoney)).toMatch(/^invalid_input:/);
+
+    const badDate = await call(client, "add_task", { title: "Impossible", day: "2026-13-45" });
+    expect(badDate.isError).toBe(true);
+    expect(textOf(badDate)).toMatch(/^invalid_input:/);
+
+    const noDate = await call(client, "add_renewal", { name: "No date", category: "subscription", cycle: "monthly" });
+    expect(noDate.isError).toBe(true);
+    expect(textOf(noDate)).toMatch(/^invalid_input: renewsOn required/);
+
+    const freeRenewal = await call(client, "add_renewal", { name: "Free tier", category: "credit", cycle: "free" });
+    expect(freeRenewal.isError).toBeFalsy();
+    const renewalId = parseContent(freeRenewal).id as string;
+
+    const toMonthly = await call(client, "update_renewal", { renewalId, cycle: "monthly" });
+    expect(toMonthly.isError).toBe(true);
+    expect(textOf(toMonthly)).toMatch(/^invalid_input: renewsOn required/);
+
+    // Bug 3: update_note needs expectedUpdatedAt when markdown is given
+    const created = await call(client, "create_note", { title: "V11 Page", markdown: "# Hi\n\nBody" });
+    expect(created.isError).toBeFalsy();
+    const noExpected = await call(client, "update_note", { note: "V11 Page", markdown: "# Replaced" });
+    expect(noExpected.isError).toBe(true);
+    expect(textOf(noExpected)).toMatch(/^invalid_input: .*expectedUpdatedAt/);
+    const renamed = await call(client, "update_note", { note: "V11 Page", title: "V11 Page Renamed" });
+    expect(renamed.isError).toBeFalsy();
+
+    // Bug 4: wrong-type input reaches runTool (invalid_input text + audit row)
+    const wrongType = await call(client, "add_expense", { amount: "abc", category: "food" });
+    expect(wrongType.isError).toBe(true);
+    expect(textOf(wrongType)).toMatch(/^invalid_input: amount/);
+
+    // Bug 7 + 8: add_expense returns { expense, summary } at one level, giving is accepted
+    const okExpense = await call(client, "add_expense", { amount: 50, category: "giving", note: "zakat" });
+    expect(okExpense.isError).toBeFalsy();
+    const okBody = parseContent(okExpense);
+    expect(okBody.expense.amount).toBe(50);
+    expect(okBody.expense.category).toBe("giving");
+    expect(okBody.summary.summary).toBeUndefined();
+    expect(okBody.summary).toHaveProperty("month");
+
+    // Bug 5: names match literally (_ and % are not wildcards)
+    const listA = parseContent(await call(client, "create_list", { name: "a_c" }));
+    await call(client, "create_list", { name: "abc" });
+    const item = await call(client, "add_list_item", { list: "a_c", title: "Underscore item" });
+    expect(item.isError).toBeFalsy();
+    expect(parseContent(item).listId).toBe(listA.id);
+
+    await call(client, "add_money_entry", { personName: "Rim", kind: "lent", amount: 10 });
+    const wildcard = await call(client, "get_person_history", { personName: "R_m" });
+    expect(wildcard.isError).toBe(true);
+    expect(textOf(wildcard)).toMatch(/^not_found:/);
+
+    // Bug 6: two open payments with the same title -> conflict: ambiguous (ids: ...)
+    const p1 = parseContent(await call(client, "add_payment_todo", { title: "Donation", amount: 100 }));
+    const p2 = parseContent(await call(client, "add_payment_todo", { title: "Donation", amount: 200 }));
+    const ambiguous = await call(client, "mark_payment_paid", { todo: "donation" });
+    expect(ambiguous.isError).toBe(true);
+    const ambText = textOf(ambiguous);
+    expect(ambText).toMatch(/^conflict: ambiguous \(ids: /);
+    expect(ambText).toContain(p1.id);
+    expect(ambText).toContain(p2.id);
+
+    // Past dates keep the documented past_date text (not invalid_input)
+    const pastAdd = await call(client, "add_task", { title: "Old", day: "2020-01-01" });
+    expect(pastAdd.isError).toBe(true);
+    expect(textOf(pastAdd)).toMatch(/^past_date:/);
+    const todayTask = parseContent(await call(client, "add_task", { title: "Move me" }));
+    const pastMove = await call(client, "move_task", { taskId: todayTask.id, day: "2020-01-01" });
+    expect(pastMove.isError).toBe(true);
+    expect(textOf(pastMove)).toMatch(/^past_date:/);
+
+    // '*' is not a wildcard: a new person is created, and '*' finds no payment
+    const rimId = parseContent(await call(client, "add_money_entry", { personName: "Rim", kind: "lent", amount: 5 })).person.id;
+    const starPerson = parseContent(await call(client, "add_money_entry", { personName: "R*", kind: "lent", amount: 5 })).person;
+    expect(starPerson.name).toBe("R*");
+    expect(starPerson.id).not.toBe(rimId);
+    const starPay = await call(client, "mark_payment_paid", { todo: "*" });
+    expect(starPay.isError).toBe(true);
+    expect(textOf(starPay)).toMatch(/^not_found:/);
+
+    await client.close();
+
+    // Audit: invalid input is logged, no server_error anywhere
+    const admin = getAdminClient();
+    const { data: rows } = await admin.from("agent_audit").select("tool, result, error").eq("user_id", e2eUserId);
+    const expenseErrors = rows!.filter((r) => r.tool === "add_expense" && r.result === "error");
+    expect(expenseErrors).toHaveLength(2);
+    expect(expenseErrors.every((r) => r.error?.startsWith("invalid_input:"))).toBe(true);
+    expect(rows!.some((r) => r.error === "server_error")).toBe(false);
+
+    // Bug 2: schedule_item needs only trackers:write
+    const trackerSecret = await createTestAgentKey("V11 Tracker Writer", ["trackers:write"]);
+    const trackerClient = await connect(trackerSecret);
+    const tracker = parseContent(
+      await call(trackerClient, "create_tracker", { name: "V11 Tracker", items: [{ title: "Item one" }] })
+    );
+    const { data: itemRows } = await admin
+      .from("tracker_items")
+      .select("id")
+      .eq("user_id", e2eUserId)
+      .eq("tracker_id", tracker.id);
+    const scheduled = await call(trackerClient, "schedule_item", { itemId: itemRows![0].id, day: "tomorrow" });
+    expect(scheduled.isError).toBeFalsy();
+    const scheduledBody = parseContent(scheduled);
+    expect(scheduledBody.task.id).toBeDefined();
+    expect(scheduledBody.task.task).toBeUndefined();
+    const { data: linkedTasks } = await admin
+      .from("tasks")
+      .select("title")
+      .eq("user_id", e2eUserId)
+      .eq("tracker_item_id", itemRows![0].id);
+    expect(linkedTasks).toHaveLength(1);
+    expect(linkedTasks![0].title).toContain("Item one");
+    const pastSchedule = await call(trackerClient, "schedule_item", { itemId: itemRows![0].id, day: "2020-01-01" });
+    expect(pastSchedule.isError).toBe(true);
+    expect(textOf(pastSchedule)).toMatch(/^past_date:/);
+    await trackerClient.close();
+  });
 });

@@ -17,8 +17,19 @@ import {
   NotRecurringError,
 } from "@/lib/domain/renewals";
 import { Database } from "@/types/database";
-import { todayIn } from "@/lib/domain/dates";
-import { ConflictError, NotFoundError } from "@/lib/errors";
+import { isValidCalendarDate, todayIn } from "@/lib/domain/dates";
+import { ConflictError, InvalidInputError, NotFoundError } from "@/lib/errors";
+
+// Every cycle except "free" needs a real date it renews or ends on.
+function assertRenewalDate(cycle: string, renewsOn: string | null | undefined): void {
+  const date = renewsOn ? renewsOn.trim() : "";
+  if (cycle !== "free" && !date) {
+    throw new InvalidInputError("renewsOn required unless cycle is free", { field: "renewsOn" });
+  }
+  if (date && !isValidCalendarDate(date)) {
+    throw new InvalidInputError("renewsOn is not a real date (use YYYY-MM-DD)", { field: "renewsOn" });
+  }
+}
 
 const APP_TIMEZONE = process.env.APP_TIMEZONE || "Asia/Dhaka";
 
@@ -161,6 +172,7 @@ export async function createRenewal(
   input: CreateRenewalInput
 ): Promise<RenewalDto> {
   assertScope(ctx, "renewals:write");
+  assertRenewalDate(input.cycle, input.renewsOn);
 
   const today = todayIn(new Date(), APP_TIMEZONE);
   const createdBy = ctx.actor.type === "agent" ? ctx.actor.name : "owner";
@@ -211,6 +223,13 @@ export async function updateRenewal(
 
   if (findErr || !existing) {
     throw new NotFoundError("Renewal not found");
+  }
+
+  if (input.cycle !== undefined || input.renewsOn !== undefined) {
+    assertRenewalDate(
+      input.cycle ?? existing.cycle,
+      input.renewsOn !== undefined ? input.renewsOn : existing.renews_on
+    );
   }
 
   const updates: Database["public"]["Tables"]["renewals"]["Update"] = {};

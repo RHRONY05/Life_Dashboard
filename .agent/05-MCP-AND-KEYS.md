@@ -91,15 +91,15 @@ Agents may write to today or any later date; past dates → error `past_date`.
 | `create_tracker` | trackers:write | "Creates a tracker, optionally with its items. Use groupName to group items (e.g. 'Arrays & Hashing')." | `{ name, description?, items?: {title, groupName?, url?, note?}[] (≤300) }` | `TrackerSummary` |
 | `add_tracker_items` | trackers:write | "Appends items to a tracker." | `{ trackerId, items: … (1–300) }` | `{ added }` |
 | `set_item_status` | trackers:write | "Sets a tracker item to todo, done or skipped. A linked board task follows." | `{ itemId, status }` | `TrackerItem` |
-| `schedule_item` | trackers:write | "Puts a tracker item on the board for a day (creates or moves its linked task)." | `{ itemId, day: DayRef }` | `{ task: Task }` |
+| `schedule_item` | trackers:write | "Puts a tracker item on the board for a day (creates or moves its linked task)." | `{ itemId, day: DayRef }` | `{ task: Task }` (needs only `trackers:write`, not `tasks:write`) |
 | `get_balances` | money:read | "Gets who owes whom. Positive balance = the person owes Rony; negative = Rony owes them. Amounts in taka." | `{}` | `GET /api/money` output |
 | `get_person_history` | money:read | "Gets every money entry with one person, newest first, with the balance after each entry." | `{ personName }` | `{ person, entries: Entry[] }` |
 | `add_money_entry` | money:write | "Records money between Rony and a person. kind: lent (Rony gave money), borrowed (Rony received money), received (person paid Rony back), paid (Rony paid the person back). Amount in whole taka. Creates the person if new." | `{ personName, kind, amount, note?, occurredOn? }` | `{ entry, person }` |
 | `get_spending` | money:read | "Gets how much Rony spent today, this week (Saturday to Friday) and this month, the monthly budget left, and this month's totals per category. Amounts in taka." | `{}` | `SpendingSummary` (04) |
-| `add_expense` | money:write | "Logs money Rony spent (not lending or paying people back; use add_money_entry for that). category: food, transport, study, bills, health, shopping, fun or other. Amount in whole taka." | `{ amount, category, note?, spentOn? }` | `{ expense, summary }` |
+| `add_expense` | money:write | "Logs money Rony spent (not lending or paying people back; use add_money_entry for that). category: food, transport, study, bills, health, shopping, fun, giving or other. Amount in whole taka." | `{ amount, category, note?, spentOn? }` | `{ expense, summary }` (one level; `summary` is the same as `get_spending`) |
 | `list_payment_todos` | money:read | "Lists the payments Rony has promised to make (donations, giveaways, money for home) that are still open, with the total, and the ones paid in the last 90 days." | `{}` | `GET /api/payment-todos` output |
 | `add_payment_todo` | money:write | "Adds a payment Rony has promised to make but not paid yet (not a debt to a person; use add_money_entry for that). category defaults to giving. Amount in whole taka." | `{ title, amount, category?, dueOn?: DayRef, repeat?: "none"\|"monthly", note? }` | `PaymentTodo` |
-| `mark_payment_paid` | money:write | "Marks a promised payment as paid after Rony says he paid it, found by id or title (case-insensitive). This logs it as spending." | `{ todo: string }` | `{ todo, expense, next }` |
+| `mark_payment_paid` | money:write | "Marks a promised payment as paid after Rony says he paid it, found by id or title (case-insensitive). This logs it as spending." | `{ todo: string }` (two or more open payments with that title → `conflict: ambiguous (ids: …)`, call again with one id) | `{ todo, expense, next }` |
 | `list_renewals` | renewals:read | "Lists subscriptions, hosting, domains and credits with their next renewal or end date." | `{ status?: "active"\|"ended", withinDays?: int 0–365 }` | `GET /api/renewals` output (filtered to `daysLeft ≤ withinDays` when given) |
 | `add_renewal` | renewals:write | "Adds a subscription, hosting plan, domain or credit. renewsOn is the next charge or end date (required unless cycle is free)." | `POST /api/renewals` body | `Renewal` |
 | `update_renewal` | renewals:write | "Changes fields of a renewal, e.g. its date or price." | `{ renewalId, …fields }` | `Renewal` |
@@ -111,7 +111,7 @@ Agents may write to today or any later date; past dates → error `past_date`.
 | `create_note` | notes:write | "Creates a new page in Rony's Canvas from Markdown (headings, lists, checklists, links, code blocks, tables). Give parent (id, path or title) to make it a sub-page; max 3 levels. Only do this when Rony asks." | `{ title (1–120), markdown (0–200000), parent?: string }` | `NoteSummary` + `path` |
 | `append_to_note` | notes:write | "Adds Markdown to a page without changing what is there: at the end of the section under underHeading (H1–H3, case-insensitive), or at the end of the page. Use this to add an item to a list on a page." | `{ note: string, markdown (1–50000), underHeading?: string }` | `{ id, title, path, updatedAt }` |
 | `replace_note_section` | notes:write | "Replaces the content under one heading of a page (up to the next heading of the same or a higher level). The heading line itself stays. Rony can undo your last edit." | `{ note: string, heading: string, markdown (0–200000), expectedUpdatedAt }` | `{ id, title, path, updatedAt }` |
-| `update_note` | notes:write | "Renames a page and/or rewrites its whole Markdown. Prefer append_to_note or replace_note_section for small changes. Rony can undo your last edit." | `{ note: string, title?, markdown? (0–200000), expectedUpdatedAt }` (at least one of title/markdown) | `{ id, title, path, updatedAt }` |
+| `update_note` | notes:write | "Renames a page and/or rewrites its whole Markdown. Prefer append_to_note or replace_note_section for small changes. Pass expectedUpdatedAt (updatedAt from get_note) when you rewrite the Markdown. Rony can undo your last edit." | `{ note: string, title?, markdown? (0–200000), expectedUpdatedAt? }` (at least one of title/markdown; `expectedUpdatedAt` is **required whenever `markdown` is given**, a title-only rename may omit it) | `{ id, title, path, updatedAt }` |
 
 Page tools: `note` is resolved by id, then exact path, then title (case-insensitive). Two pages with that title → `conflict: ambiguous (paths: DevTools / Tips, Study / Tips)`. A heading that isn't on the page → `not_found: heading "Libs" (headings: Libraries, Tips, PowerShell)`. `expectedUpdatedAt` ≠ the row → `conflict: stale (call get_note again)`. Agent writes keep `created_by`, store the one-step snapshot (03 "Canvas pages") and set `doc = null`. Agents can't delete, move or pin pages.
 
@@ -119,15 +119,18 @@ Every agent write stamps `created_by = <key name>` (tasks, trackers, entries, ex
 
 ## 5. Results and errors
 - Success: `{ content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result }`.
+- Name lookups (`add_list_item`, `move_to_list`, `get_person_history`, `mark_payment_paid`, and the duplicate-name checks) match literally: `%`, `_` and the backslash are escaped and `*` (which PostgREST turns into `%`) becomes `_` (`escapeLike`, `src/lib/domain/like.ts`). Because `_` can still over-match, every exact-name lookup fetches a few rows (`limit 20`) and keeps only the case-insensitive exact matches (`exactNameMatches`); a database error is thrown (`server_error`), not reported as `not_found`.
+- The SDK's own argument validation would answer a wrong-type call with a JSON-RPC error before `runTool` runs (no audit row, no `invalid_input:` text). So every tool is registered with `permissiveInput(schema)` (`src/lib/agent/permissive-shape.ts`): `tools/list` still advertises the real names, types, limits, descriptions and `required`, but the SDK accepts any value and `runTool` does the strict Zod parse, so bad input is a tool error `invalid_input: …` and one audit row.
 - Errors return `isError: true` with a one-line text the agent can act on, e.g. `"not_found: no task with id … (use get_board to find ids)"`.
 
 | Service error | Tool text prefix | Audit `result` |
 |---|---|---|
-| Zod failure | `invalid_input:` + first issue | error |
+| Zod failure (wrong type, missing field, out of range) | `invalid_input:` + first issue | error |
+| `InvalidInputError` from a service (future expense/entry date, impossible date like `2026-13-45`, missing `renewsOn`) | `invalid_input:` + message | error |
 | `ScopeError` | `missing_scope: tasks:write` | denied |
 | not found | `not_found:` | error |
 | conflict (409 reasons) | `conflict: task_done` etc. | error |
-| past date | `past_date: use today or later` | error |
+| past date (also when a service reports it as `InvalidInputError` with `details.reason = "past_date"`: `add_task`, `schedule_item`; or as `PastDateError`: `move_task`) | `past_date: use today or later` (never `invalid_input:`) | error |
 | rate limit | `rate_limited: try again in N seconds` | rate_limited |
 | anything else | `server_error` (details only in the server log) | error |
 

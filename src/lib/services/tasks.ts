@@ -107,6 +107,7 @@ export async function createTask(
     } catch (err) {
       if (err instanceof PastDateError) {
         throw new InvalidInputError("Cannot schedule a task in the past", {
+          reason: "past_date",
           field: "dueOn",
         });
       }

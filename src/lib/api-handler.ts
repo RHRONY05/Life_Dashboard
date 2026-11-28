@@ -7,6 +7,7 @@ import {
   UnauthorizedError,
 } from "@/lib/errors";
 import { AuthError } from "@/lib/auth";
+import { PastDateError } from "@/lib/domain/dates";
 
 export function handleApiError(err: unknown): NextResponse {
   if (err instanceof AuthError || err instanceof UnauthorizedError) {
@@ -19,6 +20,13 @@ export function handleApiError(err: unknown): NextResponse {
         error: "invalid_input",
         details: err.flatten(),
       },
+      { status: 400 }
+    );
+  }
+
+  if (err instanceof PastDateError) {
+    return NextResponse.json(
+      { error: "invalid_input", details: { field: "dueOn", reason: "past_date" } },
       { status: 400 }
     );
   }
