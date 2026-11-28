@@ -73,7 +73,7 @@ describe("domain/renewals", () => {
           amount: 20,
           currency: "USD",
           cycle: "monthly",
-        })
+        }, "2026-11-01")
       ).toBe("Renews Thu 12 Nov · charges $20.00");
 
       // autoRenew with BDT
@@ -84,7 +84,7 @@ describe("domain/renewals", () => {
           amount: 1450,
           currency: "BDT",
           cycle: "monthly",
-        })
+        }, "2026-11-01")
       ).toBe("Renews Thu 12 Nov · charges ৳1,450");
 
       // not autoRenew, amount = null
@@ -94,7 +94,7 @@ describe("domain/renewals", () => {
           renewsOn: "2026-11-12",
           amount: null,
           cycle: "monthly",
-        })
+        }, "2026-11-01")
       ).toBe("Ends Thu 12 Nov");
 
       // not autoRenew, amount = 0
@@ -104,7 +104,7 @@ describe("domain/renewals", () => {
           renewsOn: "2026-11-12",
           amount: 0,
           cycle: "free",
-        })
+        }, "2026-11-01")
       ).toBe("Ends Thu 12 Nov · free");
 
       // future year shows year
@@ -114,7 +114,7 @@ describe("domain/renewals", () => {
           renewsOn: "2027-04-30",
           amount: 0,
           cycle: "free",
-        })
+        }, "2026-11-01")
       ).toBe("Ends Fri 30 Apr 2027 · free");
     });
   });

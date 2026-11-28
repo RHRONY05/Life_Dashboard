@@ -447,19 +447,6 @@ export function parseIouText(text: string): ImportLine[] {
       continue;
     }
 
-    if (terms.length === 0) {
-      result.push({
-        lineNo,
-        raw: rawLine,
-        name: namePart,
-        direction,
-        terms: [],
-        balance: 0,
-        error: "no_amount",
-      });
-      continue;
-    }
-
     // Compute balance
     // If owes_me: + means lent (+), - means received (-)
     // If i_owe: + means borrowed (- debt), - means paid (+ payback)

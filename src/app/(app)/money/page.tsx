@@ -4,6 +4,7 @@ import { getSpendingSummary, listExpenses } from "@/lib/services/spending";
 import { getMoneyOverview } from "@/lib/services/money";
 import { listPaymentTodos } from "@/lib/services/payment-todos";
 import { MoneyClient } from "@/components/money/MoneyClient";
+import { HydrationMark } from "@/components/shell/HydrationMark";
 
 export default async function MoneyPage() {
   const ctx = await requireOwner();
@@ -17,6 +18,7 @@ export default async function MoneyPage() {
 
   return (
     <Suspense>
+      <HydrationMark />
       <MoneyClient
         initialSummary={summary}
         initialDays={expensesData.days}

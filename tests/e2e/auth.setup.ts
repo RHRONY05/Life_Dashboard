@@ -5,8 +5,17 @@ import * as fs from "fs";
 const authFile = path.join(__dirname, "../../playwright/.auth/user.json");
 
 setup("authenticate as e2e user", async ({ page }) => {
-  const email = process.env.E2E_EMAIL || "e2e+vocab@gmail.com";
+  const email = process.env.E2E_EMAIL;
   const password = process.env.E2E_PASSWORD;
+
+  // Safety guard: e2e helpers delete data, so never sign in as the owner (ALLOWED_EMAIL is
+  // loaded from .env.local by playwright.config.ts) and never fall back to a default account.
+  if (!email) {
+    throw new Error("E2E_EMAIL is not set: refusing to log in.");
+  }
+  if (email === process.env.ALLOWED_EMAIL) {
+    throw new Error("E2E_EMAIL equals the owner's ALLOWED_EMAIL: refusing to log in.");
+  }
 
   if (!email || !password) {
     throw new Error("E2E_EMAIL or E2E_PASSWORD not set in environment");

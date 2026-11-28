@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { requireOwner } from "@/lib/auth";
 import { listTrackers, getTracker } from "@/lib/services/trackers";
 import { TrackersClient } from "@/components/trackers/TrackersClient";
+import { HydrationMark } from "@/components/shell/HydrationMark";
 
 export default async function TrackerDetailPage({
   params,
@@ -25,11 +26,14 @@ export default async function TrackerDetailPage({
   ]);
 
   return (
-    <TrackersClient
-      initialTrackers={[...activeTrackers, ...archivedTrackers]}
-      initialDetail={detail}
-      selectedId={id}
-      isMobileSingleView={true}
-    />
+    <>
+      <HydrationMark />
+      <TrackersClient
+        initialTrackers={[...activeTrackers, ...archivedTrackers]}
+        initialDetail={detail}
+        selectedId={id}
+        isMobileSingleView={true}
+      />
+    </>
   );
 }

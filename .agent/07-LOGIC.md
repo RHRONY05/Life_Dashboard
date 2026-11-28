@@ -168,7 +168,7 @@ Worked example (today Mon 2026-11-02, budget ৳8,000):
 | otherwise | `upcoming` |
 
 `dueLabel(daysLeft)`: `< −1` → "N days overdue", `−1` → "1 day overdue", `0` → "Today", `1` → "Tomorrow", `2–60` → "In N days", `> 60` → the date ("12 Mar 2027").
-`actionLine(r)`: `autoRenew` → "Renews Thu 12 Nov · charges $20.00". Otherwise → "Ends Thu 12 Nov". With `amount = 0`: "Ends Thu 12 Nov · free". With `amount = null`: no price.
+`actionLine(r, today)`: the date shows its year only when it is not in the year of `today` ("Fri 12 Mar 2027"). `autoRenew` → "Renews Thu 12 Nov · charges $20.00". Otherwise → "Ends Thu 12 Nov". With `amount = 0`: "Ends Thu 12 Nov · free". With `amount = null`: no price.
 
 ### 4.2 Next date ("Renewed")
 `nextDate(cycle, d)`: `monthly` → +1 calendar month; `yearly` → +1 year. If the day doesn't exist in the target month, use that month's last day. `one_time` / `free` → `NotRecurringError`.

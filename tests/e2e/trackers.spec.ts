@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { waitForHydration } from "./helpers/hydration";
 
 test.describe("Trackers E2E", () => {
   test.beforeEach(async ({ request }) => {
@@ -34,6 +35,7 @@ test.describe("Trackers E2E", () => {
     test.skip(isMobile, "Desktop flow");
 
     await page.goto("/trackers");
+    await waitForHydration(page);
     await page.waitForLoadState("networkidle");
 
     // 1. Open New tracker dialog
@@ -99,6 +101,7 @@ test.describe("Trackers E2E", () => {
 
     // 5. Navigate to Today page and check the linked task
     await page.goto("/");
+    await waitForHydration(page);
     await page.waitForLoadState("networkidle");
 
     const expectedTaskTitle = `${trackerName}: Valid Anagram`;
@@ -124,6 +127,7 @@ test.describe("Trackers E2E", () => {
 
     // 7. Go back to /trackers -> "Valid Anagram" is now done
     await page.goto("/trackers");
+    await waitForHydration(page);
     await page.waitForLoadState("networkidle");
 
     // Switch filter to "Done" to see completed items
@@ -157,6 +161,7 @@ test.describe("Trackers E2E", () => {
     const tracker = await res.json();
 
     await page.goto("/trackers");
+    await waitForHydration(page);
     await page.waitForLoadState("networkidle");
 
     // In mobile, list is visible

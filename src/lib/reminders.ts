@@ -114,7 +114,7 @@ export async function processRemindersAndCleanup(
           amount: r.amount !== null ? Number(r.amount) : null,
           currency: r.currency as RenewalCurrency,
           cycle: r.cycle as RenewalCycle,
-        }),
+        }, today),
       });
 
       logsToInsert.push({

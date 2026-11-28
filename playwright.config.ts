@@ -20,7 +20,15 @@ if (fs.existsSync(envPath)) {
   }
 }
 
-const e2eEmail = process.env.E2E_EMAIL || "muhammadrony147@gmail.com";
+// No default: the e2e user must be named explicitly, so a missing value can never fall back to
+// the owner account (the e2e helpers delete data).
+const e2eEmail = process.env.E2E_EMAIL;
+if (!e2eEmail) {
+  throw new Error("E2E_EMAIL is not set (.env.local or environment). Refusing to run e2e tests without a dedicated e2e user.");
+}
+if (e2eEmail === process.env.ALLOWED_EMAIL) {
+  throw new Error("E2E_EMAIL equals ALLOWED_EMAIL (the owner). Refusing to run e2e tests against the owner account.");
+}
 
 export default defineConfig({
   testDir: "./tests/e2e",

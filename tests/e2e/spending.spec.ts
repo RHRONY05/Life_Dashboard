@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { waitForHydration } from "./helpers/hydration";
 
 test.describe("Spending E2E", () => {
   test.beforeEach(async ({ request }) => {
@@ -26,6 +27,7 @@ test.describe("Spending E2E", () => {
     test.skip(isMobile, "Desktop test");
 
     await page.goto("/money");
+    await waitForHydration(page);
     await page.waitForLoadState("networkidle");
 
     // 1. Set budget ৳8,000
@@ -85,6 +87,7 @@ test.describe("Spending E2E", () => {
     test.skip(isMobile, "Desktop test");
 
     await page.goto("/money");
+    await waitForHydration(page);
     await page.waitForLoadState("networkidle");
 
     // Add a spend today if none exists
@@ -144,6 +147,7 @@ test.describe("Spending E2E", () => {
     test.skip(!isMobile, "Mobile test");
 
     await page.goto("/money");
+    await waitForHydration(page);
     await page.waitForLoadState("networkidle");
 
     const amountInput = page.locator(".quick input[type='number']");
