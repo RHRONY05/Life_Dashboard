@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Typecheck, Lint, Unit & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm run test
+
+      - name: Build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-dummy-anon-key
+          SUPABASE_SERVICE_ROLE_KEY: ci-dummy-service-role-key
+          ALLOWED_EMAIL: ci@example.com
+          APP_TIMEZONE: Asia/Dhaka
+          APP_URL: http://localhost:3000
+          CRON_SECRET: ci-dummy-cron-secret-123456
+        run: npm run build
+
+  integration:
+    name: Integration tests
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch'
+    concurrency:
+      group: e2e-db
+      cancel-in-progress: false
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      E2E_EMAIL: ${{ secrets.E2E_EMAIL }}
+      E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+      ALLOWED_EMAIL: ${{ secrets.E2E_EMAIL || 'e2e+vocab@gmail.com' }}
+      APP_TIMEZONE: Asia/Dhaka
+      APP_URL: http://localhost:3000
+      CRON_SECRET: ${{ secrets.CRON_SECRET || 'ci-dummy-cron-secret-123456' }}
+      EMAIL_MOCK: "1"
+    steps:
+      - name: Skip notice when Supabase secrets are missing
+        if: env.SUPABASE_SERVICE_ROLE_KEY == ''
+        run: echo "skipped: no Supabase secrets"
+
+      - name: Checkout
+        if: env.SUPABASE_SERVICE_ROLE_KEY != ''
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js 22
+        if: env.SUPABASE_SERVICE_ROLE_KEY != ''
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        if: env.SUPABASE_SERVICE_ROLE_KEY != ''
+        run: npm ci
+
+      - name: Run integration tests
+        if: env.SUPABASE_SERVICE_ROLE_KEY != ''
+        run: npm run test:int

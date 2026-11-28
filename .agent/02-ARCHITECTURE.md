@@ -10,14 +10,14 @@
 | MCP server | `mcp-handler` (Vercel's adapter) + `@modelcontextprotocol/sdk` | Stateless Streamable HTTP, JSON responses, no Redis, no SSE resumability. In V0, read both packages' current READMEs, pick the versions and record them in PROGRESS.md. |
 | Email | `nodemailer` with Gmail SMTP (`smtp.gmail.com:465`, secure) | App password auth. Node runtime only (not Edge). |
 | Validation | Zod (v4) | Shared schemas in `src/lib/schemas.ts`, used by route handlers **and** MCP tool input schemas. |
-| Tests | Vitest (unit + integration), Playwright (e2e desktop + mobile + an `api` project for MCP), `@axe-core/playwright` | See `09-TESTING.md`. |
+| Tests | Vitest (unit + integration, `fast-check` for property tests), Playwright (e2e desktop + mobile + firefox + webkit + an `api` project for MCP), `@axe-core/playwright` | See `09-TESTING.md`. |
 | Fonts + icons | `next/font/google` (Schibsted Grotesk, IBM Plex Sans, IBM Plex Mono, Hind Siliguri for the `৳` glyph only), `lucide-react` | See `design/README.md`. |
 | Hosting | Vercel (Hobby) via Vercel MCP | One daily cron. |
 | Canvas editor | TipTap v3 (`@tiptap/react`, `@tiptap/pm`, `@tiptap/starter-kit`, `@tiptap/extension-list` (task lists), `@tiptap/extension-table`, `@tiptap/extensions` (Placeholder), `@tiptap/markdown`) | Headless (ProseMirror), so the look stays Swiss Ink. Loaded with `next/dynamic` (`ssr: false`) on `/canvas` only. In V3a, read the current v3 docs, check the package names above and record the versions. |
 | Scratch storage | IndexedDB through `idb` | Browser only. Never sent to the server. 07 §8.6. |
 | Note images | Supabase Storage, private bucket `life-notes` | Same `vocab` project. 03 "Canvas". Served through `/api/notes/images/…` as short signed URLs. |
 
-Allowed dependencies: the ones above (including the TipTap packages and `idb`) plus `clsx`, `tailwind-merge`, `sonner`, `date-fns` + `@date-fns/tz` (date math in `Asia/Dhaka`), `@playwright/test`, `@axe-core/playwright`, `@types/nodemailer`. Ask before adding anything else.
+Allowed dependencies: the ones above (including the TipTap packages and `idb`) plus `clsx`, `tailwind-merge`, `sonner`, `date-fns` + `@date-fns/tz` (date math in `Asia/Dhaka`), `@playwright/test`, `@axe-core/playwright`, `@types/nodemailer`, `fast-check` (dev). Ask before adding anything else.
 Package manager: npm. Node 20+.
 
 ## Environment variables
@@ -163,6 +163,8 @@ supabase/migrations/
 tests/                             unit (*.test.ts), integration (*.int.test.ts), e2e/, helpers/, fixtures/
 docs/agents.md                     how to connect each agent (V9)
 docs/learn/mcp-and-api-keys.md     learning note (V10)
+docs/learn/testing-types.md        learning note on testing types (V16)
+.github/workflows/ci.yml           GitHub Actions CI (typecheck, lint, unit, build, gated integration)
 vercel.json                        daily cron → /api/cron/daily
 ```
 

@@ -1,0 +1,288 @@
+# Software Testing Types & Quality Assurance
+
+> **Note Type:** Permanent Engineering & Viva Guide  
+> **Topic:** Testing Pyramid, Functional & Non-Functional Testing, Automated Suites, Security, Load & Agent Eval  
+> **Source Project:** Life Dashboard (`dashboard.rhrony05.me`)  
+> **Format:** Rony's 4-Question Standard (1. Core Problem, 2. Mental Model, 3. Code Breakdown, 4. Production Gotchas)
+
+---
+
+## 1. The Core Problem: Why "I Clicked Around and It Worked" Fails
+
+When students build a personal app, they usually test by opening `localhost:3000`, clicking two buttons, and calling it done. That breaks down fast as soon as the app has real money numbers, timezones, auth, and AI agents:
+
+1. **Silent regressions**: You fix mobile padding on `/money`, and accidentally break `BudgetBar` or the desktop Today board. Clicking one page doesn't tell you another page broke.
+2. **Timezone & calendar traps**: Life Dashboard runs in `Asia/Dhaka` (UTC+6), while servers and databases store UTC. Specifically between **00:00 and 05:59 Dhaka time (`18:00–23:59 UTC`)**, a naive `new Date().toISOString().slice(0, 10)` reads the previous UTC calendar day and puts tonight's expense into yesterday. Clicking during the afternoon never catches that 6-hour midnight window.
+3. **Too many combinations to test by hand**: An IOU parser, a CSV exporter, or a 38-tool MCP server has thousands of edge inputs (quotes, commas, empty strings, Unicode, leap days, revoked keys).
+4. **Security & concurrency blind spots**: Clicking as yourself never tests what happens when an unauthenticated caller hits `/api/mcp`, when a read-only agent key tries to write, or when you and an AI agent edit the same note at the exact same second.
+5. **Slow manual checks**: If verifying the whole app takes 45 minutes of clicking, you stop verifying before pushing — and bugs ship to production.
+
+The fix is a **layered testing toolbox**: cheap, millisecond checks catch math and type bugs immediately; real-DB and real-browser checks catch wiring and UI bugs; security, load, and agent evaluations catch everything else before Rony relies on the app every day.
+
+---
+
+## 2. The Mental Model
+
+### The Test Pyramid (+ Continuous Quality Rings)
+
+```
+                    /\
+                   /  \      UAT & Exploratory (human checks, live audits)
+                  /----\
+                 / E2E  \    Playwright: desktop, mobile, Firefox, WebKit,
+                / Visual \   a11y (axe), UI states, MCP HTTP client
+               /----------\
+              / Integration\ Vitest + real Supabase (e2e user, RLS, storage)
+             /--------------\
+            /  Unit, Property\  Vitest + fast-check: pure domain rules,
+           /  & Boundary/Time \ schemas, CSV, parser, Dhaka midnight edges
+          /--------------------\
+         /   Static Analysis    \ TypeScript strict + ESLint + Zod types
+        /________________________\
+   Wrapped by: CI (GitHub Actions) · Dependency Scan · Security (DAST) · Load · Mutation · Agent Eval
+```
+
+- **Bottom of the pyramid (fast, cheap, many)**: Static analysis + unit + property + boundary tests run in milliseconds with zero network or database.
+- **Middle (real wiring)**: Integration tests hit the real Postgres database and Storage bucket as the isolated `e2e` user.
+- **Top (slow, realistic, fewer)**: Playwright drives real browsers (Chromium, Firefox, WebKit, mobile viewport) and sends real HTTP JSON-RPC calls to `/api/mcp`.
+
+---
+
+### Core Testing Concepts (Know These for Viva)
+
+| Concept | Plain-English Meaning | In Life Dashboard |
+|---|---|---|
+| **Black-box vs White-box** | **Black-box**: test through public inputs & outputs against the spec without relying on internal code (e.g. `tests/e2e/mcp.spec.ts` sending HTTP requests, or unit tests checking `personBalance` against 07-LOGIC). **White-box**: pick test cases from internal code paths and branches (e.g. branch-driven checks in `tests/unit/audit.test.ts` or `tests/unit/keys.test.ts`, and mutation testing). | E2E + DAST + Load + spec-driven Unit = Black-box; Mutation & branch-driven Unit = White-box; Integration = Grey-box. |
+| **Functional vs Non-functional** | **Functional**: *does it do the right thing?* (add task, calculate IOU balance, send reminder). **Non-functional**: *how well does it behave?* (speed/LCP, accessibility, security, cross-browser, rate limits, load). | Unit/Int/E2E = Functional; Lighthouse, axe, ZAP, k6, rate-limit = Non-functional. |
+| **Verification vs Validation** | **Verification**: *"Are we building the product right?"* (matches specs, types, formulas). **Validation**: *"Are we building the right product?"* (actually solves Rony's daily workflow). | Automated Vitest/Playwright + CI = Verification; UAT & milestone checks = Validation. |
+| **Test Doubles** | Stand-ins for slow, dangerous, or external dependencies: **Dummy** (passed only to fill a parameter list, never read), **Stub** (returns canned data), **Spy** (records real calls), **Mock** (verifies expected calls/interactions), **Fake** (working lightweight implementation). | **Fake**: `EMAIL_MOCK=1` in `src/lib/email.ts` writes emails to `tests/.outbox/*.json` instead of Gmail SMTP. **Stub/Mock**: `vi.mock("server-only")` in `tests/setup.ts`, `page.route(..., 500)` in `tests/e2e/states.spec.ts`, and `vi.mock("@/lib/supabase/admin")` in `tests/unit/reset.test.ts` (a mock/stub returning canned `listUsers` data, not a real fake DB). |
+
+---
+
+### Complete Catalogue of All 27 Testing Types
+
+#### A. Already Built in This Repo
+
+| # | Test Type | One-Line Viva Definition | Where It Lives | When to Use It |
+|---|---|---|---|---|
+| 1 | **Static analysis** | Checks code for type errors, unsafe imports, and lint rules without running it. | `tsconfig.json`, `eslint.config.mjs`, `package.json` (`typecheck`, `lint`) | Before every commit and on every CI push to catch typos, `any`, and forbidden `admin.ts` imports. |
+| 2 | **Unit** | Tests one pure function or small module in isolation with zero database or network. | `tests/unit/*.test.ts`, `tests/canvas.test.ts` | For all pure business rules in `src/lib/domain/` (money math, dates, CSV, keys, markdown). |
+| 3 | **Integration** | Tests multiple layers together (service functions + real Supabase Postgres/Storage) under real RLS and FK constraints. | `tests/integration/*.int.test.ts`, `vitest.int.config.ts` | Whenever logic touches DB queries, transactions, RLS, storage uploads, or cron cleanup. |
+| 4 | **End-to-End (E2E)** | Drives a real browser or real HTTP client from login to UI to DB and back. | `tests/e2e/*.spec.ts`, `playwright.config.ts` | For full user journeys (add task → reload → still there; create key → call `/api/mcp`). |
+| 5 | **Smoke** | Quick "does the building catch fire?" check that core pages load and shell controls render. | `tests/e2e/smoke.spec.ts`, `tests/unit/smoke.test.ts` | First thing after a deploy or refactor to confirm `/`, navigation, and theme toggle work. |
+| 6 | **Regression** | Re-runs existing tests after a change to prove old features and past bug fixes did not break. | Full `npm run test:all` suite + `tests/unit/permissive-shape.test.ts` | After every bug fix or new feature before merging to `main`. |
+| 7 | **API / Contract** | Verifies endpoints and MCP tools accept the documented schema and return the exact status codes and JSON shape. | `tests/e2e/mcp.spec.ts`, `src/lib/schemas.ts`, `tests/unit/permissive-shape.test.ts` | Whenever adding or changing an API route or MCP tool input/output contract. |
+| 8 | **Access-control security** | Proves unauthenticated users, wrong accounts, and under-scoped agent keys are blocked (401 / `ScopeError` / cross-user isolation). | `tests/integration/auth.int.test.ts`, `tests/integration/settings.int.test.ts`, `tests/e2e/auth.spec.ts`, `tests/e2e/mcp.spec.ts`, `tests/unit/reset.test.ts` | On every auth change, new route, new scope, or service-role query. |
+| 9 | **Accessibility (a11y)** | Automated WCAG audit checking ARIA roles, labels, headings, and keyboard structure. | `tests/e2e/a11y.spec.ts` (`@axe-core/playwright`) | On every page and dialog after UI changes so screen readers and keyboards work cleanly. |
+| 10 | **Visual regression** | Compares current screenshots pixel-by-pixel against approved baselines to catch unintended layout shifts. | `tests/e2e/visual.spec.ts`, `tests/e2e/visual.spec.ts-snapshots/*.png` | After CSS, token, or layout edits across desktop and mobile, light and dark. |
+| 11 | **Performance (Lighthouse)** | Measures real loading and rendering speed (LCP, CLS, TBT) and best practices against numeric budgets. | `.agent/09-TESTING.md`, `.agent/PROGRESS.md` (Chrome DevTools Lighthouse audits) | At major milestones and on the live production URL after deploys. |
+| 12 | **Responsive / Cross-device** | Verifies strict layout separation and usability at desktop (`1440×900`) and mobile touch (`390×844`) viewports. | `playwright.config.ts` (`desktop` + `mobile` projects), `tests/e2e/smoke.spec.ts`, `tests/e2e/today.spec.ts` | For every UI component so mobile headers never leak onto desktop and nothing overflows horizontally. |
+| 13 | **Cross-browser** | Runs core browser flows across different rendering engines (Chromium, Gecko/Firefox, WebKit/Safari). | `playwright.config.ts` (`firefox` + `webkit` projects running `smoke.spec.ts` & `today.spec.ts`) | Before releases to catch Safari/Firefox CSS, date input, or focus differences. |
+| 14 | **UI states / Resilience** | Verifies non-happy paths: offline mode, HTTP 500 + Retry, expired session (401), 404 page, and all-done/empty states. | `tests/e2e/states.spec.ts`, `.agent/10-STATES.md` | Whenever adding async mutations, network calls, or new screens. |
+| 15 | **Exploratory** | Unscripted human/agent probing to discover weird UX bugs, missing error mappings, or edge cases scripts missed. | `docs/reports/2026-11-28-e2e-and-mcp-audit.md` | After finishing a milestone to hunt for real-world friction (like the 8 MCP bugs found in the M5 audit). |
+| 16 | **Dependency scanning** | Audits `package-lock.json` against known CVE vulnerability advisories. | `npm audit` (findings tracked in `docs/reports/2026-11-28-e2e-and-mcp-audit.md`) | Periodically and during maintenance tasks (e.g. upgrading Next.js 16.4.2 → 16.4.6). |
+| 17 | **Rate-limit** | Verifies callers exceeding the per-minute or per-day request quota get blocked cleanly with `retryAfterS` / `rate_limited`. | `tests/unit/keys.test.ts`, `tests/e2e/mcp.spec.ts` (Case 6) | Whenever changing rate thresholds or the rolling-window audit query. |
+| 18 | **CI (Continuous Integration)** | Automatically runs typecheck, lint, unit tests, and production build on every push and PR to `main`. | `.github/workflows/ci.yml` | Always-on safety net so broken code can never sneak into `main`. |
+| 19 | **Property-based** | Generates hundreds of random inputs and checks universal invariants (e.g. "balance never depends on entry order") instead of single examples. | `tests/unit/properties.test.ts` (`fast-check`) | For parsers, formatters, financial math, and date cycles where hand-picked examples miss weird inputs. |
+| 20 | **Boundary / Timezone** | Tests exact cutoffs (`23:59:59` vs `00:00:00` in `Asia/Dhaka`), month-ends, leap day `2028-02-29`, year-ends, and Sat→Fri week edges. | `tests/unit/boundaries.test.ts`, `tests/unit/dates.test.ts` | For any code using dates, clocks, streaks, budgets, or weekly/monthly rollups. |
+
+#### B. Planned in V16 (Next Half of This Milestone)
+
+| # | Test Type | One-Line Viva Definition | Planned Location & How It Will Work Here | When to Use It |
+|---|---|---|---|---|
+| 21 | **Fuzz** | Throws random, malformed, and unexpected-type arguments at interfaces to prove they never crash (`500` / unhandled exception). | **Planned in V16** (MCP fuzz suite): call all 38+ MCP tools with garbage types, empty strings, huge strings, and null bytes; pass = clean `invalid_input` / domain error, never `server_error` or crash. | For public or AI-facing entry points where callers send unpredictable payloads. |
+| 22 | **Concurrency** | Fires overlapping requests at the exact same moment to catch race conditions and lost updates. | **Planned in V16** (integration concurrency test): fire owner + agent note edits together → stale `409` conflict with no lost update; fire two `mark_payment_paid` calls via `Promise.all` → paid exactly once. | For shared records, optimistic locking (`baseUpdatedAt`), and idempotent state transitions. |
+| 23 | **DAST security scan** | Dynamic Application Security Testing: scans the running app from the outside for missing headers, XSS, cookie flaws, and leaks. | **Planned in V16** (OWASP ZAP baseline via Docker): passive-only scan against production (`dashboard.rhrony05.me`); fix any high or medium alerts. | Before launch and after auth, CSP, or header changes (never run active attacks on prod). |
+| 24 | **Load / Stress** | Simulates rising concurrent traffic to measure tail latency (p95) and find the breaking point. | **Planned in V16** (k6 via Docker against local server): ramp virtual users calling MCP `get_board` + `add_task`, recording p95 response time and where rate limits or DB connections saturate. | Before expecting heavy automation or multi-agent bursts. |
+| 25 | **Mutation** | Deliberately injects small bugs ("mutants", like flipping `<` to `<=`) into source code and scores `killed mutants / total mutants`. | **Planned in V16** (`@stryker-mutator/core` on `src/lib/domain/`): compute mutation score (`killed / total`) and add tests for surviving mutants in money or dates. | When you have high line coverage and want to prove your assertions are actually strong. |
+| 26 | **Agent evaluation** | Grades a real AI assistant end-to-end on natural-language tasks to verify tool choice and DB side effects. | **Planned in V16** (Claude Code + temporary e2e key): run 10 plain-English prompts (e.g. *"I lent Rafi 500 for lunch"*) and verify right tools called, right rows written, no extra mutations. | Whenever changing MCP tool names, descriptions, or system instructions. |
+| 27 | **User Acceptance (UAT)** | Final check by the actual user (Rony) that the live app fits real daily life and milestone goals. | `.agent/01-PRODUCT.md`, `.agent/PROGRESS.md` ("Human steps"), `docs/milestones/M1.md`–`M5.md` | At the end of each milestone on the live production URL before declaring the feature ready. |
+
+---
+
+## 3. Production Code Breakdown (Real Examples from This Repo)
+
+### Example 1: Property-Based Testing (`tests/unit/properties.test.ts`)
+
+Instead of checking one hard-coded example (`500 - 200 = 300`), `fast-check` generates 200 random lists of IOU entries and checks three invariants across those 200 samples against an independent spec oracle (note: property tests sample many inputs to find counterexamples; they do not formally prove correctness for every possible input):
+
+```typescript
+fc.assert(
+  fc.property(
+    fc.array(iouEntryArb, { maxLength: 50 }),
+    fc.array(fc.nat(), { minLength: 50, maxLength: 50 }),
+    (entries, swapSeeds) => {
+      const bal = personBalance(entries);
+      const expected = oracleBalance(entries);
+
+      expect(bal).toBe(expected);
+      expect(Number.isInteger(bal)).toBe(true);
+
+      // Order invariance under arbitrary Fisher-Yates permutation
+      const permuted = [...entries];
+      for (let i = permuted.length - 1; i > 0; i--) {
+        const j = swapSeeds[i] % (i + 1);
+        [permuted[i], permuted[j]] = [permuted[j], permuted[i]];
+      }
+      expect(personBalance(permuted)).toBe(bal);
+    }
+  ),
+  { numRuns: 200 }
+);
+```
+
+**Real bug caught by widening the generator (`parseIouText` in `src/lib/domain/money.ts`):**  
+In `fast-check` v4, plain `fc.string()` only generates printable ASCII, so our first property run never produced hex (`"0x10"`), binary (`"0b11"`), scientific notation (`"1E8"`), decimals (`"1.0"`), or 20-digit overflows (`"99999999999999999999"`). Because the old parser used `Number(cleanChunk)` + `Number.isInteger(...)`, JavaScript silently accepted all of those (`"0x10"` → `16`, `"1e3"` → `1000`, `"1E8"` → `100,000,000`, `"99999999999999999999"` → `1e20`). When we added a targeted digit-heavy generator (`fc.stringMatching(...)`), `fast-check` surfaced counterexample `"1E8"` (`100000000 > 10000000`) in 7 runs. We fixed `parseIouText` to require `/^[0-9]+$/` after stripping commas and `k`, and enforce safe integers `1..10,000,000`.
+
+### Example 2: Timezone & Boundary Testing with Injected Clocks (`tests/unit/boundaries.test.ts`)
+
+Pure domain functions accept `now: Date` as an argument so tests can freeze time at `17:59:59Z` (`23:59:59` Dhaka) and 1 millisecond later at `18:00:00Z` (`00:00:00` Dhaka):
+
+```typescript
+// 2026-11-01 23:59:59.999 Dhaka = 2026-11-01T17:59:59.999Z
+const beforeMidnight = new Date("2026-11-01T17:59:59.999Z");
+// 2026-11-02 00:00:00.000 Dhaka = 2026-11-01T18:00:00.000Z
+const atMidnight = new Date("2026-11-01T18:00:00.000Z");
+
+expect(todayIn(beforeMidnight, "Asia/Dhaka")).toBe("2026-11-01");
+expect(todayIn(atMidnight, "Asia/Dhaka")).toBe("2026-11-02");
+expect(todayIn(atMidnight, "UTC")).toBe("2026-11-01");
+```
+
+### Example 3: Test Double — Fake File Outbox (`src/lib/email.ts`)
+
+Integration and E2E tests never send real Gmail emails. Setting `EMAIL_MOCK=1` switches `sendEmail()` to a **fake** transport that writes JSON files to `tests/.outbox/`:
+
+```typescript
+// Mock file transport for test / CI
+if (process.env.EMAIL_MOCK === "1" || env.EMAIL_MOCK === "1") {
+  const outboxDir = path.resolve(process.cwd(), "tests/.outbox");
+  if (!fs.existsSync(outboxDir)) {
+    fs.mkdirSync(outboxDir, { recursive: true });
+  }
+  const filename = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.json`;
+  const filePath = path.join(outboxDir, filename);
+  fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), "utf8");
+  return;
+}
+```
+
+### Example 4: Resilience & Error Stubbing (`tests/e2e/states.spec.ts`)
+
+Playwright intercepts one `POST /api/tasks` request with a fake HTTP `500`, verifies the friendly toast and `Retry` button appear, then lets the retry succeed:
+
+```typescript
+await page.route("**/api/tasks", async (route) => {
+  if (route.request().method() === "POST") {
+    await route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Internal Server Error" }),
+    });
+  } else {
+    await route.continue();
+  }
+}, { times: 1 });
+
+const taskInput = page.getByPlaceholder("Add a task", { exact: false }).first();
+await taskInput.fill("Will fail first time");
+await taskInput.press("Enter");
+
+const retryBtn = page.locator("[data-sonner-toast], .toast")
+  .filter({ hasText: "Something went wrong" }).first()
+  .getByRole("button", { name: "Retry" });
+await retryBtn.click();
+await expect(page.getByText("Will fail first time")).toBeVisible();
+```
+
+### Example 5: CI Pipeline with Secret-Gated Integration Job (`.github/workflows/ci.yml`)
+
+The main `ci` job uses `permissions: contents: read` and harmless placeholder env vars so `next build` compiles without real credentials; the `integration` job runs only on manual `workflow_dispatch` (under `concurrency: e2e-db`) and runs `npm run test:int` only if `SUPABASE_SERVICE_ROLE_KEY` exists in repository secrets:
+
+```yaml
+- name: Build
+  env:
+    NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-dummy-anon-key
+    SUPABASE_SERVICE_ROLE_KEY: ci-dummy-service-role-key
+    ALLOWED_EMAIL: ci@example.com
+    APP_TIMEZONE: Asia/Dhaka
+    APP_URL: http://localhost:3000
+    CRON_SECRET: ci-dummy-cron-secret-123456
+  run: npm run build
+```
+
+---
+
+## 4. Production Gotchas (Real Lessons from Building This App)
+
+1. **Never let test reset touch real user data (Shared DB Trap)**  
+   Life Dashboard shares the `vocab` Supabase project with Rony's Vocab app and with Rony's live owner account. If `resetUserData()` ran against the owner ID, it would wipe real tasks and debts. So `tests/helpers/reset.ts` hard-checks the `e2e` user ID and throws immediately on anything else — and `tests/unit/reset.test.ts` unit-tests that refusal!
+2. **Never let `EMAIL_MOCK=1` reach production**  
+   If `EMAIL_MOCK=1` were accidentally set on Vercel, renewal reminder emails would silently write to ephemeral serverless disk instead of emailing Rony. `src/lib/env.ts` explicitly refuses to start if `EMAIL_MOCK === "1"` and `VERCEL_ENV === "production"`.
+3. **Browser-specific flags break cross-browser runs**  
+   `playwright.config.ts` passes Chromium's `--host-resolver-rules` flag in top-level `use.launchOptions`. Firefox and WebKit do not understand Chromium flags, so we pass `launchOptions: { args: [] }` on their project blocks — and they do not need that DNS mapping anyway because only the Next.js server calls Supabase, not the browser.
+4. **Hidden responsive duplicates break strict Playwright locators**  
+   In the M5 audit (`docs/reports/2026-11-28-e2e-and-mcp-audit.md`), `spending.spec.ts` broke after the mobile overhaul because `BudgetBar` existed twice in the DOM (one hidden by CSS for desktop/mobile). `getByText(...)` matched 2 elements in Playwright strict mode; tests must target visible elements or container scopes.
+5. **Mask volatile dates in visual regression baselines**  
+   If a page prints today's date (`Mon 2 Nov`), a pixel-diff screenshot taken tomorrow fails every time. `tests/e2e/visual.spec.ts` masks `.date-string`, `.time-string`, and `time` elements before comparing snapshots.
+6. **`import "server-only"` breaks test runners**  
+   Next.js uses `"server-only"` to prevent server files leaking to the browser, but Vitest runs in Node and throws on it. `tests/setup.ts` stubs it out with `vi.mock("server-only", () => ({}))`.
+
+---
+
+## 5. Viva Cheat Sheet (18 Likely Questions)
+
+1. **What is the difference between unit, integration, and E2E tests?**  
+   Unit tests check one pure function in memory (`dates.test.ts`); integration tests check services against a real database (`tasks.int.test.ts`); E2E tests drive the full app through a real browser or HTTP client (`today.spec.ts`, `mcp.spec.ts`).
+
+2. **Why follow the test pyramid instead of writing only E2E tests?**  
+   E2E tests are slow and flaky when overused, while unit/property tests run in milliseconds and pinpoint exact logic bugs. A wide unit base plus focused integration and E2E tests gives fast feedback and high confidence.
+
+3. **What is the difference between verification and validation?**  
+   Verification asks *"Did we build the system right?"* (meets specs, types, and unit formulas); validation asks *"Did we build the right system?"* (actually solves Rony's daily workflow in UAT).
+
+4. **What is black-box vs white-box testing?**  
+   Black-box tests check external inputs and outputs against the spec without relying on internal code (Playwright E2E, OWASP ZAP DAST, and spec-driven unit tests); white-box tests pick cases from internal code paths and branches (branch-driven unit tests and mutation testing).
+
+5. **What is functional vs non-functional testing?**  
+   Functional tests verify *features and business rules* (IOU balances, moving tasks); non-functional tests verify *quality attributes* like speed (Lighthouse), accessibility (axe), security (DAST/auth), and load handling (k6).
+
+6. **Explain dummy, stub, mock, and fake with examples.**  
+   A **dummy** only fills a required parameter; a **stub** returns canned responses (`page.route` returning HTTP 500 in `states.spec.ts`, or `vi.mock("@/lib/supabase/admin")` in `reset.test.ts`); a **mock** asserts how a dependency was called; a **fake** is a working lightweight replacement (`EMAIL_MOCK=1` writing JSON files instead of sending real SMTP emails).
+
+7. **What is property-based testing and how is it better than example-based unit tests?**  
+   Instead of one fixed example, libraries like `fast-check` generate hundreds of random inputs and assert universal invariants (e.g., `personBalance` is always order-independent and `settleEntry` always brings it to 0).
+
+8. **What is boundary value analysis? Give a timezone example from your project.**  
+   Bugs cluster at exact edges. We test `2026-11-01T17:59:59.999Z` (`23:59:59` Asia/Dhaka) vs `18:00:00Z` (`00:00:00` Asia/Dhaka), leap day `2028-02-29`, month-end Jan 31 → Feb, and the Friday→Saturday Bangladesh week flip.
+
+9. **What is fuzz testing, and how does it differ from property-based testing?**  
+   Property-based testing checks domain invariants on valid/structured random data; fuzzing bombards an API/MCP interface with garbage, unexpected types, and malformed payloads to prove it never crashes (`500`).
+
+10. **What is mutation testing?**  
+    A tool (Stryker) deliberately injects small bugs ("mutants", like changing `+` to `-` or `<` to `<=`) into your code; **mutation score = killed mutants / total mutants** (any mutant that doesn't fail a test "survived" and reveals a weak assertion).
+
+11. **What is regression testing vs smoke testing?**  
+    Smoke testing is a quick sanity check that the app starts and core screens load (`smoke.spec.ts`); regression testing re-runs the full test suite after edits to confirm nothing old broke.
+
+12. **How do you test concurrency / race conditions?**  
+    Send competing requests at the exact same instant (e.g. `Promise.all` on two `mark_payment_paid` calls, or owner + agent editing the same note) and assert optimistic locking (`409 stale`) or atomic transactions prevent double-writes and lost updates.
+
+13. **What is visual regression testing and how do you avoid false failures?**  
+    It compares current page screenshots against saved baselines (`visual.spec.ts`), masking dynamic elements like dates and timestamps so tomorrow's clock doesn't trigger false diffs.
+
+14. **How do you test accessibility automatically, and is automated testing enough?**  
+    We run `@axe-core/playwright` (`a11y.spec.ts`) on every route and open dialog for zero critical/serious WCAG violations, then pair it with keyboard navigation checks because automated tools can't judge all UX semantics.
+
+15. **What is DAST vs SAST?**  
+    SAST (Static Application Security Testing) uses security-focused static analyzers like CodeQL or Semgrep on source code (general `tsc`/ESLint are static analysis, not SAST — the closest here is the ESLint `no-restricted-imports` rule guarding `admin.ts`); DAST (Dynamic) scans the running deployed app from the outside (OWASP ZAP baseline).
+
+16. **What is load testing vs stress testing?**  
+    Load testing checks performance (like p95 latency) under expected traffic; stress testing pushes concurrency past normal limits until rate limits, memory, or DB connections start failing.
+
+17. **Why run CI on every push and pull request, and how do you build without real secrets?**  
+    CI guarantees `typecheck`, `lint`, unit tests, and `next build` pass on a clean machine on every commit. For the build step, CI injects harmless placeholder env vars (like `https://example.supabase.co`), and gates real-DB integration tests behind manual `workflow_dispatch` + repository secrets.
+
+18. **How do you evaluate an AI agent integration (MCP) beyond normal API tests?**  
+    Normal API tests check tool schemas and HTTP status codes (`mcp.spec.ts`); **agent evaluation** gives a real LLM plain-English user requests and checks whether it chooses the right tools, writes the right database rows, and avoids extra or destructive calls.
