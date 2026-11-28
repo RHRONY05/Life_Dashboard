@@ -4,9 +4,9 @@ Four layers plus an MCP client check. All must be green before a task is ticked 
 
 | Layer | Tool | Command | What it covers |
 |---|---|---|---|
-| Unit | Vitest | `npm run test` | Pure logic in `src/lib/domain/` (07: dates, board, money, renewals, trackers, audit, keys) and Zod schemas. |
+| Unit | Vitest (+ `fast-check`) | `npm run test` | Pure logic in `src/lib/domain/` (07: dates, board, money, renewals, trackers, audit, keys), Zod schemas, property-based invariants (`tests/unit/properties.test.ts`), and Asia/Dhaka boundary/timezone cases (`tests/unit/boundaries.test.ts`). |
 | Integration | Vitest (`*.int.test.ts`, `vitest.int.config.ts`) | `npm run test:int` | Services and route handlers against the real Supabase project as the **e2e user**, for both owner context and agent context. Email mocked. |
-| End-to-end | Playwright | `npm run test:e2e` | Browser flows on `desktop` + `mobile` projects, and the `api` project (MCP over HTTP with the official SDK client). |
+| End-to-end | Playwright | `npm run test:e2e` | Browser flows on `desktop`, `mobile`, `firefox`, and `webkit` projects, plus the `api` project (MCP over HTTP with the official SDK client). |
 | Performance + a11y | Lighthouse (Chrome DevTools MCP `lighthouse_audit`, or the `performance-audit` skill) + axe | — | Scores on mobile and desktop, recorded in PROGRESS.md. |
 
 ## Test user, mocks, isolation
@@ -34,7 +34,7 @@ Four layers plus an MCP client check. All must be green before a task is ticked 
 - **Agent context:** a service called with an agent ctx that lacks `tasks:write` throws `ScopeError`; with the scope it writes `created_by = <key name>`; an agent ctx for the e2e user can't read a task id belonging to the owner (→ not found).
 
 ## E2E specs (Playwright)
-Projects: `setup` (logs in once), `desktop` (1440×900), `mobile` (390×844, touch, `isMobile`), `api` (no browser; MCP).
+Projects: `setup` (logs in once), `desktop` (1440×900, Chromium), `mobile` (390×844, touch, `isMobile`), `firefox` (1440×900, Desktop Firefox, `smoke.spec.ts` + `today.spec.ts` only), `webkit` (1440×900, Desktop Safari, `smoke.spec.ts` + `today.spec.ts` only), `api` (no browser; MCP).
 
 | Spec | Flow |
 |---|---|
@@ -68,6 +68,15 @@ Pages: `/login`, `/`, `/canvas`, `/trackers`, `/money`, `/money?tab=ious`, `/mon
 
 Record every score in PROGRESS.md. If a target is missed, fix the cause and re-run; only write a reason when it cannot be fixed.
 
+## CI (GitHub Actions)
+- `.github/workflows/ci.yml` runs on `push` and `pull_request` to `main`, plus manual `workflow_dispatch` (Node 22 with npm cache, `permissions: contents: read`):
+  - `ci` job: `npm ci`, `npm run typecheck`, `npm run lint`, `npm run test`, and `npm run build` (using harmless placeholder env vars so no real secrets are needed to compile).
+  - `integration` job: runs **only** on manual `workflow_dispatch`, uses `concurrency: { group: e2e-db, cancel-in-progress: false }`, and executes `npm run test:int` only when `SUPABASE_SERVICE_ROLE_KEY` is configured in GitHub repository secrets (otherwise logs `skipped: no Supabase secrets`).
+- **Single-runner DB constraint:** all DB-backed integration and E2E tests share one `e2e` user in the `vocab` Supabase project (`resetUserData` wipes that user's rows before each test), so only **one** DB test run may execute at a time (either locally or in CI).
+- Repository secrets needed if you enable the `integration` job:
+  - Required: `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+  - Optional: `E2E_EMAIL` (defaults to `e2e+vocab@gmail.com` in helpers), `E2E_PASSWORD`, `CRON_SECRET` (falls back to a CI placeholder).
+
 ## Scripts in package.json
 `test`, `test:int`, `test:e2e`, `test:all` (= typecheck + lint + test + test:int + test:e2e).
-Dev dependencies allowed: `@playwright/test`, `@axe-core/playwright`, `@types/nodemailer` (the MCP SDK is already a dependency).
+Dev dependencies allowed: `@playwright/test`, `@axe-core/playwright`, `@types/nodemailer`, `fast-check` (the MCP SDK is already a dependency).

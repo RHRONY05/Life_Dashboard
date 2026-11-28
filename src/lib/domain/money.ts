@@ -412,13 +412,21 @@ export function parseIouText(text: string): ImportLine[] {
       // Remove commas
       cleanChunk = cleanChunk.replace(/,/g, "").trim();
 
-      const numVal = Number(cleanChunk);
-      if (!cleanChunk || isNaN(numVal) || !Number.isInteger(numVal) || numVal <= 0) {
+      if (!/^[0-9]+$/.test(cleanChunk)) {
         lineError = `bad_amount: "${chunk}"`;
         break;
       }
 
+      const numVal = Number(cleanChunk);
       const finalAmount = isThousands ? numVal * 1000 : numVal;
+      if (
+        !Number.isSafeInteger(finalAmount) ||
+        finalAmount <= 0 ||
+        finalAmount > 10_000_000
+      ) {
+        lineError = `bad_amount: "${chunk}"`;
+        break;
+      }
       terms.push({
         amount: finalAmount,
         sign,

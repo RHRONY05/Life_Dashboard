@@ -64,6 +64,28 @@ export default defineConfig({
       },
     },
     {
+      name: "firefox",
+      dependencies: ["setup"],
+      testMatch: ["**/smoke.spec.ts", "**/today.spec.ts"],
+      use: {
+        ...devices["Desktop Firefox"],
+        viewport: { width: 1440, height: 900 },
+        storageState: "playwright/.auth/user.json",
+        launchOptions: { args: [] },
+      },
+    },
+    {
+      name: "webkit",
+      dependencies: ["setup"],
+      testMatch: ["**/smoke.spec.ts", "**/today.spec.ts"],
+      use: {
+        ...devices["Desktop Safari"],
+        viewport: { width: 1440, height: 900 },
+        storageState: "playwright/.auth/user.json",
+        launchOptions: { args: [] },
+      },
+    },
+    {
       name: "api",
       testMatch: ["**/*.api.spec.ts", "**/mcp.spec.ts"],
     },

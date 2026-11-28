@@ -201,6 +201,30 @@ hello
       // 9. hello -> error no_amount
       expect(lines[8].error).toBe("no_amount");
     });
+
+    it("parseIouText rejects hex, scientific notation, binary, decimals, and >10M amounts as bad_amount", () => {
+      const badInputs = [
+        "Rafi dibe 0x10",
+        "Rafi dibe 1e3",
+        "Rafi dibe 0b11",
+        "Rafi dibe 1.0",
+        "Rafi dibe 99999999999999999999",
+        "Rafi dibe 10000001",
+        "Rafi dibe 10001k",
+      ];
+
+      for (const line of badInputs) {
+        const parsed = parseIouText(line);
+        expect(parsed).toHaveLength(1);
+        expect(parsed[0].error).toMatch(/^bad_amount:/);
+        expect(parsed[0].terms).toEqual([]);
+      }
+
+      // Boundary: exactly 10,000,000 is allowed
+      const maxOk = parseIouText("Rafi dibe 10,000,000");
+      expect(maxOk[0].error).toBeNull();
+      expect(maxOk[0].balance).toBe(10_000_000);
+    });
   });
 
   describe("To pay domain logic (07-LOGIC.md §3d)", () => {
