@@ -20,7 +20,7 @@
 | | |
 |---|---|
 | **Phase** | M6 Assistant-ready (V11–V17), orchestrated by Claude Code |
-| **Next task** | V12 (in review), V16 first half (built), then V13 |
+| **Next task** | V13 (building), V14 next; V15b a11y + WebKit Today fix in progress |
 | **Blocked on** | — |
 | **Production URL** | https://dashboard.rhrony05.me (fallback https://life-rony.vercel.app) |
 | **Last updated** | 2026-11-28 by Claude Code (audit report + M6 plan) |
@@ -275,3 +275,9 @@ Tests: typecheck ✅ lint ✅ (0) unit ✅ 121 int ✅ 36 e2e ✅ (87 + the 9 in
 Deploy: push main → Vercel
 Problems / surprises: parallel agents running DB tests share the e2e user and wipe each other's data → rule added to 08 M6 header.
 Next: V12 review, V16a review, V13.
+
+### 2026-11-28 — Claude Code (lead) + Sonnet / Opus / Hydrogen — V12 + V16a
+Did: V12 read tools (list_expenses, get_iou_reminder, get_activity + activity:read, scope-filtered activity). V16a: CI workflow, fast-check property tests, Dhaka boundary tests, Firefox/WebKit projects, docs/learn/testing-types.md. Opus review of V16a found a real IOU-import parser bug (0x10, 1e3, 1e20 accepted) → fixed.
+Tests: unit ✅ 145 int ✅ 36 e2e ✅ 96 (1 real a11y bug: IOUs person row nested button → V15b) prod MCP hunt ✅ 102/102 (V11). Firefox ✅, WebKit ❌ 2 Today add-task tests → being diagnosed.
+Deploy: push main → Vercel.
+Next: V13 review, V14, V15b, WebKit fix, V16b (fuzz, concurrency, ZAP, load, mutation, agent eval).

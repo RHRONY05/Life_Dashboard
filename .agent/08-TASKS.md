@@ -204,20 +204,20 @@ Tools in `src/lib/agent/tools.ts` are touched by V11–V14, so those run one at 
   - **Tests:** an e2e/int case per bug (the 13 failing checks of the audit's live MCP hunt now pass).
   - **Docs:** `05-MCP-AND-KEYS.md` §4/§5.
 
-- [ ] **V12 Assistant can see everything** — build: Sonnet 5.5 · review: Opus 5.5
+- [x] **V12 Assistant can see everything** — build: Sonnet 5.5 · review: Opus 5.5 (2026-11-28: + activity rows filtered to the key's scope families, per review)
   - `list_expenses` (`money:read`): `{ month?: YYYY-MM, query?, category?, limit? }` → expenses newest first, same as the Spending list (past months, search).
   - `get_iou_reminder` (`money:read`): `{ personName }` → the reminder text of 07 §3c.
   - `get_activity` (new scope `activity:read`, default on for new keys): `{ limit?: 1–100, keyName?, since? }` → Activity log rows (no args with secrets).
   - **Tests:** e2e MCP cases; read-only key sees them, cannot write.
   - **Docs:** `05` (scopes table, tools), `04` if a service changes.
 
-- [ ] **V13 Assistant can do everything Rony does (no delete)** — build: Opus 5.5 (money), Sonnet 5.5 (rest) · review: the other one
+- [ ] **V13 Assistant can do everything Rony does (no delete)** — build: Opus 5.5 (all of it: one builder, since every tool lands in tools.ts) · review: Sonnet 5.5 — in progress
   - Today: `move_unfinished` (older/yesterday → today, like the button), `reorder_task` (position within day/list), `rename_list`, `reorder_list`.
   - Trackers: `update_tracker` (name, description, archived), `update_tracker_item` (title, url, note, group).
   - Money: `update_money_entry`, `settle_person`, `rename_person`, `import_ious` (pasted notes text, same parser and duplicate rule as the UI), `update_expense`, `set_budget`, `update_payment_todo`, `undo_payment_paid`.
   - Links: `add_link`, `update_link` (new scope `links:write`).
   - Batch: `add_tasks` (≤ 20), `add_expenses` (≤ 20), each counted as one call.
-  - Rate limit 120 / 60 s and 3000 / 24 h (`domain/keys.ts` + unit test).
+  - Rate limit 120 / 60 s and 3000 / 24 h (`domain/keys.ts` + unit test). The 24 h count must use a count query: a plain select is capped at 1000 rows by PostgREST.
   - Key presets (05 §7) updated so Muse gets every read + write scope.
   - **Tests:** e2e MCP case per tool, incl. scope denial; unit tests for any new domain logic.
   - **Docs:** `05`, `04`, `07` (rate limit), `docs/agents.md`.
