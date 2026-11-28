@@ -10,14 +10,14 @@
 | MCP server | `mcp-handler` (Vercel's adapter) + `@modelcontextprotocol/sdk` | Stateless Streamable HTTP, JSON responses, no Redis, no SSE resumability. In V0, read both packages' current READMEs, pick the versions and record them in PROGRESS.md. |
 | Email | `nodemailer` with Gmail SMTP (`smtp.gmail.com:465`, secure) | App password auth. Node runtime only (not Edge). |
 | Validation | Zod (v4) | Shared schemas in `src/lib/schemas.ts`, used by route handlers **and** MCP tool input schemas. |
-| Tests | Vitest (unit + integration, `fast-check` for property tests), Stryker (`@stryker-mutator/core` + `@stryker-mutator/vitest-runner` for domain mutation testing), Playwright (e2e desktop + mobile + firefox + webkit + an `api` project for MCP), `@axe-core/playwright` | See `09-TESTING.md`. |
+| Tests | Vitest (unit + integration, `fast-check` for property tests), Stryker (`@stryker-mutator/core` + `@stryker-mutator/vitest-runner` for domain mutation testing), Playwright (e2e desktop + mobile + firefox + webkit + an `api` project for MCP and the MCP fuzz spec), `@axe-core/playwright`, **k6 via Docker** (`grafana/k6` image, `scripts/load/`; no npm dependency) | See `09-TESTING.md`. |
 | Fonts + icons | `next/font/google` (Schibsted Grotesk, IBM Plex Sans, IBM Plex Mono, Hind Siliguri for the `৳` glyph only), `lucide-react` | See `design/README.md`. |
 | Hosting | Vercel (Hobby) via Vercel MCP | One daily cron. |
 | Canvas editor | TipTap v3 (`@tiptap/react`, `@tiptap/pm`, `@tiptap/starter-kit`, `@tiptap/extension-list` (task lists), `@tiptap/extension-table`, `@tiptap/extensions` (Placeholder), `@tiptap/markdown`) | Headless (ProseMirror), so the look stays Swiss Ink. Loaded with `next/dynamic` (`ssr: false`) on `/canvas` only. In V3a, read the current v3 docs, check the package names above and record the versions. |
 | Scratch storage | IndexedDB through `idb` | Browser only. Never sent to the server. 07 §8.6. |
 | Note images | Supabase Storage, private bucket `life-notes` | Same `vocab` project. 03 "Canvas". Served through `/api/notes/images/…` as short signed URLs. |
 
-Allowed dependencies: the ones above (including the TipTap packages and `idb`) plus `clsx`, `tailwind-merge`, `sonner`, `date-fns` + `@date-fns/tz` (date math in `Asia/Dhaka`), `@playwright/test`, `@axe-core/playwright`, `@types/nodemailer`, `fast-check`, `@stryker-mutator/core`, `@stryker-mutator/vitest-runner` (dev). Ask before adding anything else.
+Allowed dependencies: the ones above (including the TipTap packages and `idb`) plus `clsx`, `tailwind-merge`, `sonner`, `date-fns` + `@date-fns/tz` (date math in `Asia/Dhaka`), `@playwright/test`, `@axe-core/playwright`, `@types/nodemailer`, `fast-check`, `@stryker-mutator/core`, `@stryker-mutator/vitest-runner` (dev). Docker tools (k6, OWASP ZAP, tbls) are images, not dependencies. Ask before adding anything else.
 Package manager: npm. Node 20+.
 
 ## Environment variables
@@ -162,6 +162,7 @@ proxy.ts
 scripts/check-owner.ts             prints the owner + e2e user ids (no secrets) for PROGRESS.md
 scripts/seed.ts                    seeds quick links (V9)
 scripts/backfill-body-md.ts        one-off (V3c): rewrites notes.body_md from doc with sb: image refs
+scripts/load/                      k6 load/stress test of /api/mcp (V16): mcp-load.js, keys.js (makes/removes the 10 e2e keys), README.md; runs in Docker, local server only
 scripts/dev-agent-edit.ts          local only (V3d): an agent-ctx page edit, to test refresh and Undo before V8
 supabase/migrations/
 tests/                             unit (*.test.ts), integration (*.int.test.ts), e2e/, helpers/, fixtures/

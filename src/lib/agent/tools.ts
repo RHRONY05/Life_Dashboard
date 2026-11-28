@@ -36,7 +36,7 @@ import {
   UpdateLinkSchema,
   Scope,
 } from "@/lib/schemas";
-import { todayIn } from "@/lib/domain/dates";
+import { todayIn, isValidCalendarDate } from "@/lib/domain/dates";
 import { escapeLike, exactNameMatches } from "@/lib/domain/like";
 import { ConflictError, NotFoundError } from "@/lib/errors";
 
@@ -250,7 +250,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
   // 3. list_tasks (tasks:read)
   if (hasScope("tasks:read")) {
     const schema = z.object({
-      day: z.string().min(1),
+      day: DayRefSchema,
     });
     server.registerTool(
       "list_tasks",
@@ -295,7 +295,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
       taskId: z.string().uuid(),
       title: z.string().trim().min(1).max(200).optional(),
       note: z.string().max(1000).nullable().optional(),
-    });
+    }).refine(hasChange("taskId"), { message: NO_CHANGE });
     server.registerTool(
       "update_task",
       {
@@ -412,7 +412,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
   // 11. add_list_item (tasks:write)
   if (hasScope("tasks:write")) {
     const schema = z.object({
-      list: z.string().min(1),
+      list: z.string().min(1).max(200),
       title: z.string().trim().min(1).max(200),
       note: z.string().max(1000).nullable().optional(),
     });
@@ -439,7 +439,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
   if (hasScope("tasks:write")) {
     const schema = z.object({
       taskId: z.string().uuid(),
-      list: z.string().min(1),
+      list: z.string().min(1).max(200),
     });
     server.registerTool(
       "move_to_list",
@@ -638,7 +638,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
       kind: z.enum(IouKinds),
       amount: z.number().int().min(1).max(10_000_000),
       note: z.string().max(200).trim().nullable().optional(),
-      occurredOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      occurredOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidCalendarDate, "Not a real calendar date").optional(),
     });
     server.registerTool(
       "add_money_entry",
@@ -675,7 +675,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
       amount: z.number().int().min(1).max(10_000_000),
       category: z.enum(SpendingCategories),
       note: z.string().max(120).trim().nullable().optional(),
-      spentOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      spentOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidCalendarDate, "Not a real calendar date").optional(),
     });
     server.registerTool(
       "add_expense",
@@ -735,7 +735,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
   // 26. mark_payment_paid (money:write)
   if (hasScope("money:write")) {
     const schema = z.object({
-      todo: z.string().min(1),
+      todo: z.string().min(1).max(200),
     });
     server.registerTool(
       "mark_payment_paid",
@@ -816,7 +816,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
       amount: z.number().min(0).multipleOf(0.01).nullable().optional(),
       currency: z.enum(RenewalCurrencies).default("BDT"),
       cycle: z.enum(RenewalCycles),
-      renewsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().or(z.literal("")),
+      renewsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidCalendarDate, "Not a real calendar date").nullable().optional().or(z.literal("")),
       autoRenew: z.boolean().default(false).optional(),
       remindDaysBefore: z.number().int().min(0).max(60).default(7).optional(),
       notes: z.string().trim().max(500).nullable().optional(),
@@ -847,12 +847,12 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
       amount: z.number().min(0).multipleOf(0.01).nullable().optional(),
       currency: z.enum(RenewalCurrencies).optional(),
       cycle: z.enum(RenewalCycles).optional(),
-      renewsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().or(z.literal("")),
+      renewsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidCalendarDate, "Not a real calendar date").nullable().optional().or(z.literal("")),
       autoRenew: z.boolean().optional(),
       remindDaysBefore: z.number().int().min(0).max(60).optional(),
       status: z.enum(RenewalStatuses).optional(),
       notes: z.string().trim().max(500).nullable().optional(),
-    });
+    }).refine(hasChange("renewalId"), { message: NO_CHANGE });
     server.registerTool(
       "update_renewal",
       {
@@ -1139,7 +1139,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
   // 41. rename_list (tasks:write) — PATCH /api/lists/[id] { name }
   if (hasScope("tasks:write")) {
     const schema = z.object({
-      list: z.string().min(1),
+      list: z.string().min(1).max(200),
       name: CreateListSchema.shape.name,
     });
     server.registerTool(
@@ -1160,7 +1160,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
   // 42. reorder_list (tasks:write) — PATCH /api/lists/[id] { reorder }
   if (hasScope("tasks:write")) {
     const schema = z.object({
-      list: z.string().min(1),
+      list: z.string().min(1).max(200),
       direction: z.enum(["up", "down"]),
     });
     server.registerTool(
@@ -1508,7 +1508,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
 
   // 58. delete_list (tasks:delete) — DELETE /api/lists/[id] (its items are deleted too)
   if (hasScope("tasks:delete")) {
-    const schema = z.object({ list: z.string().min(1) });
+    const schema = z.object({ list: z.string().min(1).max(200) });
     server.registerTool(
       "delete_list",
       {
@@ -1528,7 +1528,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
 
   // 59. clear_done_in_list (tasks:delete) — POST /api/lists/[id]/clear-done
   if (hasScope("tasks:delete")) {
-    const schema = z.object({ list: z.string().min(1) });
+    const schema = z.object({ list: z.string().min(1).max(200) });
     server.registerTool(
       "clear_done_in_list",
       {

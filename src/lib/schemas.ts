@@ -1,6 +1,11 @@
 import { z } from "zod";
+import { isValidCalendarDate } from "@/lib/domain/dates";
 
-export const DayRefSchema = z.string().min(1);
+/** "today", "tomorrow" or a real calendar date YYYY-MM-DD (2026-02-30 is rejected here, not deep in a service). */
+export const DayRefSchema = z
+  .string()
+  .min(1)
+  .refine((v) => v === "today" || v === "tomorrow" || isValidCalendarDate(v), "Use today, tomorrow or a real date (YYYY-MM-DD)");
 
 export const CreateTaskSchema = z
   .object({
@@ -393,6 +398,7 @@ export const CreateExpenseSchema = z.object({
   spentOn: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format (YYYY-MM-DD)")
+    .refine(isValidCalendarDate, "Not a real calendar date")
     .optional(),
 });
 
@@ -415,6 +421,7 @@ export const UpdateExpenseSchema = z.object({
   spentOn: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format (YYYY-MM-DD)")
+    .refine(isValidCalendarDate, "Not a real calendar date")
     .optional(),
 });
 
@@ -486,6 +493,7 @@ export const CreatePaymentTodoSchema = z.object({
   dueOn: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format (YYYY-MM-DD)")
+    .refine(isValidCalendarDate, "Not a real calendar date")
     .nullable()
     .optional(),
   repeat: z.enum(PaymentTodoRepeat).default("none"),
@@ -516,6 +524,7 @@ export const UpdatePaymentTodoSchema = z.object({
   dueOn: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format (YYYY-MM-DD)")
+    .refine(isValidCalendarDate, "Not a real calendar date")
     .nullable()
     .optional(),
   repeat: z.enum(PaymentTodoRepeat).optional(),
@@ -577,6 +586,7 @@ export const CreateEntrySchema = z.object({
   occurredOn: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format (YYYY-MM-DD)")
+    .refine(isValidCalendarDate, "Not a real calendar date")
     .optional(),
 });
 
@@ -599,6 +609,7 @@ export const UpdateEntrySchema = z.object({
   occurredOn: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format (YYYY-MM-DD)")
+    .refine(isValidCalendarDate, "Not a real calendar date")
     .optional(),
 });
 
@@ -718,6 +729,7 @@ export const CreateRenewalSchema = z
     renewsOn: z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format (YYYY-MM-DD)")
+    .refine(isValidCalendarDate, "Not a real calendar date")
       .nullable()
       .optional()
       .or(z.literal("")),
@@ -768,6 +780,7 @@ export const UpdateRenewalSchema = z.object({
   renewsOn: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine(isValidCalendarDate, "Not a real calendar date")
     .nullable()
     .optional()
     .or(z.literal("")),
