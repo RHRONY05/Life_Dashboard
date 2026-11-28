@@ -189,7 +189,8 @@ M3b (Canvas v2 + Money v2) is done after M3 and before V6, in the order V3c → 
 **Builders / reviewers:** Sonnet 5.5 and Opus 5.5 (Claude Code subagents); Antigravity `gemini-4-neon-*` and `gemini-4-hydrogen-*` via `agy -p … --model …` in the terminal.
 **Loop per task:** build → review by a *different* model → lead runs typecheck, lint, unit, int, e2e and reads the diff → fix → commit → push to `main` (Vercel deploys) → prod check.
 Tools in `src/lib/agent/tools.ts` are touched by V11–V14, so those run one at a time. Independent work (V15, V16) may run in parallel in git worktrees.
-**Only one agent at a time runs `test:int` or Playwright e2e/api**: they all share the single e2e Supabase user and reset its data, so parallel runs wipe each other's rows (seen 2026-11-28: 9 false e2e failures). Parallel builders run typecheck, lint, unit and build only; the lead schedules DB tests.
+**Only one agent at a time runs `test:int` or Playwright e2e/api**: they all share the single e2e Supabase user and reset its data, so parallel runs wipe each other's rows (seen 2026-11-28: 9 false e2e failures). Parallel builders run typecheck, lint, unit and build only; the lead schedules DB tests. Agents take the lock file `db-test.lock` in the lead's scratchpad before any DB test and delete it after.
+**agy headless limit:** `agy -p` can't approve some terminal commands (seen with Playwright on 2026-11-29: "auto-denied"), so give Antigravity builds that need e2e runs a Claude tester afterwards instead of relying on agy to run them.
 🎓 = a test type Rony should be able to explain in a viva; each gets a section in `docs/learn/testing-types.md`.
 
 - [x] **V11 MCP bug fixes** — build: Sonnet 5.5 · review: Opus 5.5 (2026-11-28: all 8 + schedule_item wrap; Opus found past_date regression and `*` wildcard, both fixed; live hunt 102/102)
