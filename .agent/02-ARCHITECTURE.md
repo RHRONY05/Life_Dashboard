@@ -53,6 +53,10 @@ On Vercel set: both `NEXT_PUBLIC_SUPABASE_*`, `SUPABASE_SERVICE_ROLE_KEY`, `ALLO
 ### Agents
 - `Authorization: Bearer ld_…` on `/api/mcp` only. `requireAgent()` (`src/lib/agent/auth.ts`) hashes the key, finds an active (not revoked) row in `api_keys`, checks the rate limit, and returns an **agent context** whose `userId` is the key row's `user_id`. Full rules are in `05-MCP-AND-KEYS.md`.
 
+### Security headers (`next.config.ts`)
+- `poweredByHeader: false` disables `X-Powered-By`.
+- `headers()` applies baseline security headers to `/:path*`: `Content-Security-Policy` (`base-uri 'self'`, `form-action 'self'`, `frame-ancestors 'none'`, `object-src 'none'`, `font-src 'self'`, `img-src 'self' data: blob: <supabase> https:`, `connect-src 'self' <supabase>`), `Strict-Transport-Security` (`max-age=63072000; includeSubDomains`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (`camera=(), microphone=(), geolocation=(), browsing-topics=()`), and `Cross-Origin-Opener-Policy: same-origin`. See `docs/security/2026-11-29-zap-baseline.md`.
+
 ## Two front doors, one service layer
 ```
 Browser (Rony)                                    Agent (Muse / Antigravity / Claude Code)
