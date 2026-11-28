@@ -15,7 +15,6 @@ import {
   ConfirmDeleteScopesDialog,
   DeleteScope,
   ScopeSelector,
-  formatDeleteFamilies,
   isDeleteScope,
   toggleScopeWithRules,
 } from "./ScopeSelector";

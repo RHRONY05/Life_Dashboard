@@ -262,6 +262,16 @@ Tools in `src/lib/agent/tools.ts` are touched by V11–V14, so those run one at 
   - Remove dead code in `parseIouText` found by Stryker (money.ts unreachable `- ` branch and duplicate `no_amount` guard), keeping behaviour identical.
   - Replace the e2e `waitForHydration` check on React's internal `__reactProps` key with a stable app signal (e.g. `data-hydrated` on the shell after mount). WebKit still fails the 2 Today tests in the full run (2026-11-28) even with the helper: find the remaining race.
 
+- [ ] **V16d Bugs found by fuzz + concurrency tests** — build: Opus 5.5 · review: Sonnet 5.5
+  - Notes lost update: owner + agent saving with the same expectedUpdatedAt both win → conditional UPDATE … WHERE updated_at = read value; 0 rows → stale.
+  - mark_payment_paid twice in parallel → paid twice, 2 expenses → claim with UPDATE … WHERE paid_on IS NULL first.
+  - Unique-violation races (person create, create_tracker, schedule_item) surface as server_error → map 23505 to conflict (or retry find-or-create).
+  - Parallel add_task → duplicate positions → allocate positions atomically or add a stable tie-break.
+  - NUL / lone surrogates in any string → server_error and no audit row → reject before Zod, strip in sanitiseArgs.
+  - Supabase WAF HTML responses on SQL-looking names → map non-JSON gateway errors to a clear tool error.
+  - set_item_status to the current status → empty UPDATE + .single() → return the item unchanged.
+  - Done = the it.fails concurrency cases pass for real and the fuzz KNOWN list is empty.
+
 - [ ] **V17 Final** — lead
   - `npm run test:all` + new suites green; production deploy; prod MCP check with a temporary e2e-user key (then revoke); Lighthouse on prod; PROGRESS.md + milestone report `docs/milestones/M6.md`; message to Rony: what changed, how to give Muse delete, how to explain each test type.
 
