@@ -54,7 +54,7 @@ The `.agent/` pack is the project's memory for every future agent and session, s
 - The service-role client (`src/lib/supabase/admin.ts`) is used only on the agent path, the cron, scripts and tests (02); ESLint enforces this. With it, **every query filters by `ctx.userId`**.
 - Never print a secret's value in chat, logs or PROGRESS.md (check presence by length only). That includes API keys: a plain `ld_…` key is returned once by `POST /api/keys` and never stored, logged or echoed again.
 - Every service function that changes or reads data calls `assertScope(ctx, …)` with its scope, even when the route is owner-only.
-- No delete capability is ever exposed to agents.
+- Agents may delete **only** through a delete tool gated by its family's `X:delete` scope (`tasks:delete`, `trackers:delete`, `money:delete`, `renewals:delete`, `links:delete`, `notes:delete`). Delete scopes are never on by default and never in a key preset; only Rony turns them on or off, per key (`PATCH /api/keys/[id]`). Every owner delete service asserts its delete scope; a delete inside a write flow (e.g. `undoPaymentPaid`) is part of that write and keeps its write scope. Delete tool descriptions say the delete is permanent and only for when Rony clearly asked. (Rony re-opened the old "no delete" rule on 2026-11-28.)
 
 - **Scratch never leaves the browser.** No request, log, analytics event or error report may contain Scratch content. Only **Save as page** (Save as note) sends it, because Rony asked for that.
 

@@ -13,7 +13,7 @@ walkthrough explains it line by line.
 - **Stateless Streamable HTTP**: no session ids, no sticky sessions, no Redis. Each request is complete on its own, which suits Vercel functions. Responses are plain JSON (no SSE stream).
 - Build with `mcp-handler` (`createMcpHandler(server => …, serverOptions, { basePath: "/api", disableSse: true, maxDuration: 30 })`). If its current README makes per-request auth awkward, use the SDK's web-standard Streamable HTTP server transport directly with `sessionIdGenerator: undefined` and `enableJsonResponse: true`. Record the choice in PROGRESS.md.
 - Server info: name `life-dashboard`, version from `package.json`. Instructions string (sent to clients on initialize):
-  > "Rony's personal dashboard. Dates are calendar days in Asia/Dhaka (YYYY-MM-DD; 'today' and 'tomorrow' are accepted). Money is whole Bangladeshi taka. Use the ids returned by list/get tools. You cannot delete anything; ask Rony to do it in the app."
+  > "Rony's personal dashboard. Dates are calendar days in Asia/Dhaka (YYYY-MM-DD; 'today' and 'tomorrow' are accepted). Money is whole Bangladeshi taka. Use the ids returned by list/get tools. Delete only when Rony clearly asks and only with a delete scope; deletes are permanent."
 
 ### Request flow (`src/app/api/mcp/route.ts`)
 ```
@@ -46,6 +46,7 @@ POST /api/mcp
 | Why plain SHA-256 is enough | The key is 256 random bits, so there is nothing to brute-force or look up in a table. Salts and slow hashes (bcrypt/argon2) are for low-entropy human passwords. A fast hash also lets us find the key by `key_hash = …` with one indexed lookup. |
 | Shown | Once, in the creation dialog, with copy buttons and ready-made client configs (§7). Closing the dialog means it's gone; the fix is to revoke the key and make a new one. |
 | Revoke | Sets `revoked_at`; the very next request with that key gets 401. |
+| Change scopes | `PATCH /api/keys/[id] { scopes }` (owner only, active keys only; a revoked key → 409 `revoked`). The very next request with that key gets the new tool list. The key itself doesn't change. |
 | Limits | 10 active keys; names unique among active keys. |
 
 ### Scopes
@@ -66,9 +67,19 @@ POST /api/mcp
 | `notes:write` | `create_note`, `append_to_note`, `replace_note_section`, `update_note` | ☐ |
 | (none) | `whoami` | always |
 
-Write scopes are opt-in. **No scope allows deleting anything**: there are no delete tools. (`undo_payment_paid` is the app's Undo: it removes only the spending row that `mark_payment_paid` logged and an untouched next monthly copy, exactly like the Undo button.)
+**Delete scopes** (V14, Rony's decision 2026-11-28). Never on by default and **in no preset** (§7, not even Muse's). Rony switches them on or off for one key at any time (Settings → API keys, `PATCH /api/keys/[id]`, 04); the change applies to that agent's very next request, because the MCP route rebuilds the tool list from the key row on every request.
+| Scope | Gives the tools | Default |
+|---|---|---|
+| `tasks:delete` | `delete_task`, `delete_list`, `clear_done_in_list` | ☐ never |
+| `trackers:delete` | `delete_tracker`, `delete_tracker_item` | ☐ never |
+| `money:delete` | `delete_money_entry`, `delete_person`, `delete_expense`, `delete_payment_todo` | ☐ never |
+| `renewals:delete` | `delete_renewal` | ☐ never |
+| `links:delete` | `delete_link` | ☐ never |
+| `notes:delete` | `delete_note` | ☐ never |
+
+Write scopes are opt-in; delete scopes are opt-in per key and never preset. A delete scope gives **only** the delete tools of its family: it implies neither read nor write, and read/write never imply delete. Each owner delete service asserts its `X:delete` scope (`deleteTask`, `deleteList`, `clearDone`, `deleteTracker`, `deleteTrackerItem`, `deleteEntry`, `deletePerson`, `deleteExpenseRow`/`deleteExpense`, `deletePaymentTodo`, `deleteRenewal`, `deleteLink`, `deleteNote`/`deleteNoteForAgent`); the owner passes as always. **Deletes inside a write flow are not public deletes** and keep needing only the write scope: `undo_payment_paid` is the app's Undo (it removes only the spending row that `mark_payment_paid` logged and an untouched next monthly copy, inline, exactly like the Undo button), so it needs `money:write`, not `money:delete`. No other service calls a delete service internally.
 `assertScope(ctx, scope)` throws `ScopeError` for an agent without the scope, and does nothing for the owner.
-**Write includes read:** a required `X:read` is also satisfied by `X:write` of the same family (`scopeSatisfies` in `src/lib/ctx.ts`), because write services read what they change (settle reads the balance, `add_expense` returns the spending summary). So a `money:write`-only key can call every money write tool. `tools/list` is unchanged: a read tool is still listed only for keys that hold its read scope, and `runTool`'s own check stays exact. Nothing else is implied (read never gives write, one family never gives another). The key dialog never creates a write-only key (06).
+**Write includes read:** a required `X:read` is also satisfied by `X:write` of the same family (`scopeSatisfies` in `src/lib/ctx.ts`), because write services read what they change (settle reads the balance, `add_expense` returns the spending summary). So a `money:write`-only key can call every money write tool. `tools/list` is unchanged: a read tool is still listed only for keys that hold its read scope, and `runTool`'s own check stays exact. Nothing else is implied (read never gives write, one family never gives another, nothing gives or is given by delete). The delete tools therefore read nothing through read-scoped services: `delete_expense` calls `deleteExpenseRow` (no spending summary, which would need `money:read`), and every delete tool returns only `{ deleted: … }`. The key dialog never creates a write-only key (06).
 
 ## 4. Tools
 Descriptions are the contract the agent reads, so use these texts word for word. Inputs are Zod
@@ -137,7 +148,28 @@ Agents may write to today or any later date; past dates → error `past_date`.
 | `replace_note_section` | notes:write | "Replaces the content under one heading of a page (up to the next heading of the same or a higher level). The heading line itself stays. Rony can undo your last edit." | `{ note: string, heading: string, markdown (0–200000), expectedUpdatedAt }` | `{ id, title, path, updatedAt }` |
 | `update_note` | notes:write | "Renames a page and/or rewrites its whole Markdown. Prefer append_to_note or replace_note_section for small changes. Pass expectedUpdatedAt (updatedAt from get_note) when you rewrite the Markdown. Rony can undo your last edit." | `{ note: string, title?, markdown? (0–200000), expectedUpdatedAt? }` (at least one of title/markdown; `expectedUpdatedAt` is **required whenever `markdown` is given**, a title-only rename may omit it) | `{ id, title, path, updatedAt }` |
 
-Page tools: `note` is resolved by id, then exact path, then title (case-insensitive). Two pages with that title → `conflict: ambiguous (paths: DevTools / Tips, Study / Tips)`. A heading that isn't on the page → `not_found: heading "Libs" (headings: Libraries, Tips, PowerShell)`. `expectedUpdatedAt` ≠ the row → `conflict: stale (call get_note again)`. Agent writes keep `created_by`, store the one-step snapshot (03 "Canvas pages") and set `doc = null`. Agents can't delete, move or pin pages.
+**Delete tools (V14).** Each needs its family's delete scope (§3), calls the same service as the owner `DELETE` route (04) and returns `{ deleted: … }` (what was deleted, so the audit summary can say it, 07 §6). Every description ends with the same sentence, written `⚠` below: "This is permanent and cannot be undone: only do it when Rony has clearly asked you to delete this."
+
+| Tool | Scope | Description (exact, then ⚠) | Input | Output |
+|---|---|---|---|---|
+| `delete_task` | tasks:delete | "Permanently deletes one task (on a day or in a list). A linked tracker item is not changed. Task ids come from get_board, list_tasks or get_lists." | `{ taskId }` | `{ deleted: { id, title } }` (`DELETE /api/tasks/[id]`; unknown id → `not_found:`) |
+| `delete_list` | tasks:delete | "Permanently deletes one of Rony's lists, found by name (case-insensitive) or id, together with every item in it, open and done. To keep items, move them out first with move_task or move_to_list." | `{ list: string }` | `{ deleted: { id, name, items } }` (`items` = how many tasks went with it; `DELETE /api/lists/[id]`) |
+| `clear_done_in_list` | tasks:delete | "Permanently deletes the done items of one of Rony's lists, like the 'Clear done' button; the list and its open items stay. Found by name (case-insensitive) or id. Returns how many were deleted." | `{ list: string }` | `{ list: { id, name }, deleted: number }` (`POST /api/lists/[id]/clear-done`) |
+| `delete_tracker` | trackers:delete | "Permanently deletes a tracker and all its items. Board tasks scheduled from it stay, unlinked. To hide a tracker instead, use update_tracker with archived: true. Tracker ids come from list_trackers." | `{ trackerId }` | `{ deleted: { id, name, items } }` (`DELETE /api/trackers/[id]`) |
+| `delete_tracker_item` | trackers:delete | "Permanently deletes one tracker item. A board task scheduled from it stays, unlinked. To skip an item instead, use set_item_status with skipped. Item ids come from get_tracker." | `{ itemId }` | `{ deleted: { id, title, trackerId } }` (`DELETE /api/tracker-items/[id]`) |
+| `delete_money_entry` | money:delete | "Permanently deletes one money entry with a person, so their balance changes by that amount. To fix an entry instead, use update_money_entry. Entry ids come from get_person_history." | `{ entryId }` | `{ deleted: { id, personId, personName, kind, amount, note, occurredOn } }` (`DELETE /api/money/entries/[id]`) |
+| `delete_person` | money:delete | "Permanently deletes a person from the money ledger, found by name (case-insensitive) or id, together with ALL their money entries. To square up instead, use settle_person." | `{ personName }` (name or id, literal match like `settle_person`) | `{ deleted: { id, name, entries } }` (`DELETE /api/money/people/[id]`: entries cascade) |
+| `delete_expense` | money:delete | "Permanently deletes one expense from Rony's spending. To fix one instead, use update_expense; to undo a mark_payment_paid, use undo_payment_paid. Expense ids come from list_expenses." | `{ expenseId }` | `{ deleted: { id, amount, category, note, spentOn } }` (no summary: that needs `money:read`; the route `DELETE /api/spending/[id]` still returns `{ summary }`) |
+| `delete_payment_todo` | money:delete | "Permanently deletes a promised payment, open or paid. Spending it already logged stays (use undo_payment_paid to remove that). Ids come from list_payment_todos." | `{ todoId }` | `{ deleted: { id, title, amount, paidOn } }` (`DELETE /api/payment-todos/[id]`) |
+| `delete_renewal` | renewals:delete | "Permanently deletes a subscription, hosting plan, domain or credit, with its reminders. For one that was cancelled or expired, use mark_ended instead. Renewal ids come from list_renewals." | `{ renewalId }` | `{ deleted: { id, name } }` (`DELETE /api/renewals/[id]`) |
+| `delete_link` | links:delete | "Permanently deletes a quick link. Link ids come from list_links." | `{ linkId }` | `{ deleted: { id, title, url } }` (`DELETE /api/links/[id]`) |
+| `delete_note` | notes:delete | "Permanently deletes a Canvas page, found by id, path ('DevTools / Backend tips') or title (case-insensitive), together with ALL its sub-pages and their images. Check children with get_note first and tell Rony what will go. Rony's undo of agent edits cannot bring it back." | `{ note: string }` (resolved exactly like `get_note`; two pages with that title → `conflict: ambiguous (paths: …)`) | `{ deleted: { id, title, path, subPages } }` (`DELETE /api/notes/[id]`: sub-pages cascade, images removed) |
+
+A delete tool called with an id that doesn't exist (or isn't this user's) is `not_found:` and deletes nothing. Every query filters by `ctx.userId`, so a key can never delete another user's row.
+Name lookups inside delete tools (`delete_list`, `clear_done_in_list` by list name, `delete_person` by person name, `delete_note` by path or title) are part of the delete and need no read scope: a `tasks:delete`-only key can delete a list by its name, but still can't list or read anything.
+**"No delete without a delete scope" is about records** (tasks, lists, items, entries, people, expenses, payments, renewals, links, pages). Image files in the `life-notes` bucket are housekeeping: an agent's `notes:write` edits (`append_to_note`, `replace_note_section`, `update_note`) never touch storage themselves; an image line a rewrite or section replace drops stays in `<userId>/<noteId>/` until Rony's next save of that page in the app, whose cleanup (`updateNote`, the same for every page) removes files no longer referenced by `doc` or `prev_doc` and older than 10 minutes (07 §8.5). `delete_note` deletes the page rows first and only then the image folders of the page and its sub-pages.
+
+Page tools: `note` is resolved by id, then exact path, then title (case-insensitive). Two pages with that title → `conflict: ambiguous (paths: DevTools / Tips, Study / Tips)`. A heading that isn't on the page → `not_found: heading "Libs" (headings: Libraries, Tips, PowerShell)`. `expectedUpdatedAt` ≠ the row → `conflict: stale (call get_note again)`. Agent writes keep `created_by`, store the one-step snapshot (03 "Canvas pages") and set `doc = null`. Agents can't move or pin pages, and can delete one only with `notes:delete` (`delete_note`).
 
 V13 write tools reuse the owner route's Zod schema (plus the id) and call the same service as that route, so limits and rules are identical to the UI. Update tools need at least one field besides the id (`invalid_input: Give at least one field to change`). **Batch tools** (`add_tasks`, `add_expenses`): `runTool` only checks the array (1–20 items, else `invalid_input: tasks: …`), then every item is checked with the single tool's schema, the valid ones are created in order through the same service as `add_task` / `add_expense`, and each bad item goes to `failed` with its index and the tool error text (`invalid_input: …`, `past_date: …`). One batch is one `tools/call`: it counts once for the rate limit and writes one audit row (`add_tasks 5 tasks (1 failed)`).
 
@@ -145,7 +177,7 @@ Every agent write stamps `created_by = <key name>` (tasks, lists, trackers, entr
 
 ## 5. Results and errors
 - Success: `{ content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result }`.
-- Name lookups (`add_list_item`, `move_to_list`, `rename_list`, `reorder_list`, `get_person_history`, `get_iou_reminder`, `settle_person`, `rename_person`, `mark_payment_paid`, and the duplicate-name checks) match literally: `%`, `_` and the backslash are escaped and `*` (which PostgREST turns into `%`) becomes `_` (`escapeLike`, `src/lib/domain/like.ts`). Because `_` can still over-match, every exact-name lookup fetches a few rows (`limit 20`) and keeps only the case-insensitive exact matches (`exactNameMatches`); a database error is thrown (`server_error`), not reported as `not_found`.
+- Name lookups (`add_list_item`, `move_to_list`, `rename_list`, `reorder_list`, `delete_list`, `clear_done_in_list`, `get_person_history`, `get_iou_reminder`, `settle_person`, `rename_person`, `delete_person`, `mark_payment_paid`, and the duplicate-name checks) match literally: `%`, `_` and the backslash are escaped and `*` (which PostgREST turns into `%`) becomes `_` (`escapeLike`, `src/lib/domain/like.ts`). Because `_` can still over-match, every exact-name lookup fetches a few rows (`limit 20`) and keeps only the case-insensitive exact matches (`exactNameMatches`); a database error is thrown (`server_error`), not reported as `not_found`.
 - The SDK's own argument validation would answer a wrong-type call with a JSON-RPC error before `runTool` runs (no audit row, no `invalid_input:` text). So every tool is registered with `permissiveInput(schema)` (`src/lib/agent/permissive-shape.ts`): `tools/list` still advertises the real names, types, limits, descriptions and `required`, but the SDK accepts any value and `runTool` does the strict Zod parse, so bad input is a tool error `invalid_input: …` and one audit row.
 - Errors return `isError: true` with a one-line text the agent can act on, e.g. `"not_found: no task with id … (use get_board to find ids)"`.
 
@@ -166,7 +198,7 @@ Every agent write stamps `created_by = <key name>` (tasks, lists, trackers, entr
 - `tools/list` and `initialize` are not counted or logged; only `tools/call`.
 - The audit row never changes a tool's outcome: if building or inserting it fails, `runTool` logs `[MCP Audit Error]` on the server and still returns the successful result, or the original error text.
 - **Audit row** for every `tools/call`: `key_id`, `key_name`, `tool`, `result`, `summary` (07 §6), sanitised `args` (07 §6), `error` (the tool text for non-ok), `duration_ms`.
-- The Settings → Activity table reads these rows (the owner sees all of them).
+- The Settings → Activity table reads these rows (the owner sees all of them). Delete rows (`isDeleteTool(row.tool)` in `domain/audit.ts`, the 12 tools of §4 "Delete tools") are shown in red; their summary says what was deleted (`delete_expense ৳120 food "biryani"`, 07 §6).
 - `get_activity` shows an agent only the rows its own key could produce or see: tool names from `visibleAuditTools(scopes)` (`domain/keys.ts`) = `auth`, scope-less tools, and every tool whose scope family (`tasks:`, `money:`, …) the key holds at least one scope of. So a `tasks:read` + `activity:read` key never sees an `add_money_entry` row. The filter is in the query (`tool in (…)`), so `limit` still returns up to `limit` visible rows.
 
 ## 7. Connecting clients (shown in the key dialog, and in `docs/agents.md`)
@@ -191,8 +223,11 @@ Suggested scopes (pre-filled when the name typed is one of these; Rony can chang
 | Antigravity | tasks:read+write, trackers:read+write, renewals:read+write, money:read, links:read, activity:read |
 | Claude Code | same as Antigravity |
 
+**No preset includes a delete scope**, and the dialog never pre-checks one: Rony switches delete on for one key on purpose (06), and can switch it off again at any time.
+
 ## 8. Things that must not happen (tests check each one)
 - A key with only `tasks:read` sees no write tools in `tools/list`, and calling `add_task` anyway gets an error (not a task).
+- A key without a delete scope (every read + write scope included) sees no delete tool, and calling one anyway deletes nothing. A delete tool deletes exactly the one row asked for, of this user only.
 - A revoked key gets 401 on its next request.
 - No route or tool ever returns `key_hash` or a plain key (except `POST /api/keys` once).
 - The plain key never shows up in `agent_audit.args`, the server logs or PROGRESS.md.

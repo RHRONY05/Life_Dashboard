@@ -145,5 +145,38 @@ describe("domain/audit", () => {
       const summary = summarise("auth", {}, null, "revoked_key");
       expect(summary).toBe("revoked key used");
     });
+
+    it("summarises V14 delete tools with WHAT was deleted", () => {
+      const cases: [string, Record<string, unknown>, Record<string, unknown>, string][] = [
+        ["delete_task", { taskId: "t1" }, { deleted: { id: "t1", title: "Buy milk" } }, 'delete_task "Buy milk"'],
+        ["delete_list", { list: "later" }, { deleted: { id: "l", name: "To do later", items: 3 } }, 'delete_list "To do later" (3 items)'],
+        ["delete_list", { list: "x" }, { deleted: { id: "l", name: "X", items: 1 } }, 'delete_list "X" (1 item)'],
+        ["clear_done_in_list", { list: "later" }, { list: { id: "l", name: "To do later" }, deleted: 2 }, 'clear_done_in_list "To do later" (2 done)'],
+        ["delete_tracker", { trackerId: "k" }, { deleted: { id: "k", name: "NeetCode 150", items: 150 } }, 'delete_tracker "NeetCode 150" (150 items)'],
+        ["delete_tracker_item", { itemId: "i" }, { deleted: { id: "i", title: "Two Sum", trackerId: "k" } }, 'delete_tracker_item "Two Sum"'],
+        ["delete_money_entry", { entryId: "e" }, { deleted: { id: "e", personName: "Rafi", kind: "received", amount: 500, note: "lunch" } }, 'delete_money_entry Rafi paid back ৳500 "lunch"'],
+        ["delete_person", { personName: "rafi" }, { deleted: { id: "p", name: "Rafi", entries: 4 } }, 'delete_person "Rafi" (4 entries)'],
+        ["delete_person", { personName: "sam" }, { deleted: { id: "p", name: "Sam", entries: 1 } }, 'delete_person "Sam" (1 entry)'],
+        ["delete_expense", { expenseId: "x" }, { deleted: { id: "x", amount: 120, category: "food", note: "biryani" } }, 'delete_expense ৳120 food "biryani"'],
+        ["delete_expense", { expenseId: "x" }, { deleted: { id: "x", amount: 40, category: "transport", note: null } }, "delete_expense ৳40 transport"],
+        ["delete_payment_todo", { todoId: "p" }, { deleted: { id: "p", title: "Home", amount: 3000 } }, 'delete_payment_todo "Home" ৳3000'],
+        ["delete_renewal", { renewalId: "r" }, { deleted: { id: "r", name: "Vercel Pro" } }, 'delete_renewal "Vercel Pro"'],
+        ["delete_link", { linkId: "l" }, { deleted: { id: "l", title: "GitHub", url: "https://github.com" } }, 'delete_link "GitHub"'],
+        ["delete_note", { note: "Tips" }, { deleted: { id: "n", title: "Tips", path: "DevTools / Tips", subPages: 2 } }, 'delete_note "DevTools / Tips" (+2 sub-pages)'],
+        ["delete_note", { note: "Tips" }, { deleted: { id: "n", title: "Tips", path: "Tips", subPages: 0 } }, 'delete_note "Tips"'],
+      ];
+      for (const [tool, args, result, expected] of cases) {
+        expect(summarise(tool, args, result)).toBe(expected);
+      }
+    });
+
+    it("summarises a failed delete from its argument", () => {
+      expect(summarise("delete_expense", { expenseId: "abcdef12-3456" }, null, "missing_scope: money:delete")).toBe(
+        "delete_expense abcdef12"
+      );
+      expect(summarise("delete_person", { personName: "Rafi" }, null, "not_found: x")).toBe('delete_person "Rafi"');
+      expect(summarise("clear_done_in_list", { list: "Later" }, null, "not_found: x")).toBe('clear_done_in_list "Later"');
+      expect(summarise("delete_note", { note: "DevTools" }, null, "conflict: ambiguous")).toBe('delete_note "DevTools"');
+    });
   });
 });

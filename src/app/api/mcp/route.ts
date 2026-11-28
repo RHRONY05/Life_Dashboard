@@ -11,7 +11,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const SERVER_INSTRUCTIONS =
-  "Rony's personal dashboard. Dates are calendar days in Asia/Dhaka (YYYY-MM-DD; 'today' and 'tomorrow' are accepted). Money is whole Bangladeshi taka. Use the ids returned by list/get tools. You cannot delete anything; ask Rony to do it in the app.";
+  "Rony's personal dashboard. Dates are calendar days in Asia/Dhaka (YYYY-MM-DD; 'today' and 'tomorrow' are accepted). Money is whole Bangladeshi taka. Use the ids returned by list/get tools. Delete only when Rony clearly asks and only with a delete scope; deletes are permanent.";
 
 export async function POST(req: Request): Promise<Response> {
   // 1. Authenticate agent from Authorization: Bearer <key>

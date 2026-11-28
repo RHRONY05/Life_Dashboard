@@ -137,15 +137,21 @@ export async function updateLink(
 }
 
 /**
- * Deletes a quick link.
+ * Deletes a quick link (DELETE /api/links/[id], agent tool delete_link). Needs `links:delete`.
+ * Returns what was deleted; an unknown id → NotFoundError.
  */
-export async function deleteLink(ctx: Ctx, id: string): Promise<void> {
+export async function deleteLink(
+  ctx: Ctx,
+  id: string
+): Promise<{ id: string; title: string; url: string }> {
+  assertScope(ctx, "links:delete");
+
   const { data, error } = await ctx.db
     .from("links")
     .delete()
     .eq("id", id)
     .eq("user_id", ctx.userId)
-    .select("id")
+    .select("id, title, url")
     .maybeSingle();
 
   if (error) {
@@ -155,4 +161,6 @@ export async function deleteLink(ctx: Ctx, id: string): Promise<void> {
   if (!data) {
     throw new NotFoundError("Quick link not found");
   }
+
+  return { id: data.id, title: data.title, url: data.url };
 }

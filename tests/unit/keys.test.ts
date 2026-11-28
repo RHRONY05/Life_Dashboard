@@ -12,6 +12,8 @@ import {
   SCOPES,
   ToolName,
 } from "@/lib/domain/keys";
+import { DELETE_SCOPES } from "@/lib/schemas";
+import { DELETE_TOOLS, isDeleteTool } from "@/lib/domain/audit";
 
 describe("domain/keys", () => {
   it("matches worked example 1 (32 x 0x00)", () => {
@@ -155,13 +157,48 @@ describe("domain/keys", () => {
     expect(TOOL_SCOPE.add_expenses).toBe("money:write");
     expect(TOOL_SCOPE.import_ious).toBe("money:write");
     expect(TOOL_SCOPE.update_tracker_item).toBe("trackers:write");
-    // still no delete tools
-    expect(Object.keys(TOOL_SCOPE).some((t) => t.startsWith("delete_"))).toBe(false);
+  });
+
+  it("gates every V14 delete tool by its family's :delete scope, and nothing else by one", () => {
+    expect(DELETE_SCOPES).toEqual([
+      "tasks:delete",
+      "trackers:delete",
+      "money:delete",
+      "renewals:delete",
+      "links:delete",
+      "notes:delete",
+    ]);
+    for (const s of DELETE_SCOPES) expect(SCOPES).toContain(s);
+    const deleteTools = (Object.keys(TOOL_SCOPE) as ToolName[]).filter((t) =>
+      TOOL_SCOPE[t]?.endsWith(":delete")
+    );
+    expect(deleteTools.sort()).toEqual([...DELETE_TOOLS].sort());
+    expect(TOOL_SCOPE.delete_task).toBe("tasks:delete");
+    expect(TOOL_SCOPE.clear_done_in_list).toBe("tasks:delete");
+    expect(TOOL_SCOPE.delete_tracker_item).toBe("trackers:delete");
+    expect(TOOL_SCOPE.delete_person).toBe("money:delete");
+    expect(TOOL_SCOPE.delete_expense).toBe("money:delete");
+    expect(TOOL_SCOPE.delete_renewal).toBe("renewals:delete");
+    expect(TOOL_SCOPE.delete_link).toBe("links:delete");
+    expect(TOOL_SCOPE.delete_note).toBe("notes:delete");
+    // isDeleteTool (Activity rows in red) matches exactly these tools
+    for (const t of Object.keys(TOOL_SCOPE)) {
+      expect(isDeleteTool(t)).toBe(deleteTools.includes(t as ToolName));
+    }
+  });
+
+  it("shows delete rows in get_activity to any key of that scope family", () => {
+    const moneyReader = visibleAuditTools(["money:read", "activity:read"]);
+    expect(moneyReader).toContain("delete_expense");
+    expect(moneyReader).toContain("delete_person");
+    expect(moneyReader).not.toContain("delete_task");
+    expect(visibleAuditTools(["tasks:delete"])).toContain("clear_done_in_list");
+    expect(visibleAuditTools(["notes:read"])).toContain("delete_note");
   });
 
   it("has a scope entry (or null for whoami) for every tool", () => {
     const allTools = Object.keys(TOOL_SCOPE) as ToolName[];
-    expect(allTools.length).toBe(59);
+    expect(allTools.length).toBe(71);
 
     for (const tool of allTools) {
       const scope = TOOL_SCOPE[tool];

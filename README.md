@@ -60,7 +60,7 @@ So I built **Life Dashboard**: one place for my day, open to me **and** my agent
 
 - **One source of truth:** both doors call the same service functions in `src/lib/services/`. When an agent adds a task or updates a tracker, it runs **exactly the code my browser runs**. There's no second API that can drift out of date.
 - **No LLM inside the app:** pages stay instant and there are no surprise AI bills. The external agents connecting via MCP *are* the AI.
-- **Guardrails:** agents get **zero delete capabilities**. Only I can delete my data.
+- **Guardrails:** agents can delete **only** with a delete scope (`tasks:delete`, `money:delete`, …) that is never on by default or in a preset. I switch it on or off per key in Settings at any time, and every delete shows in red in the Activity log with what was deleted.
 - **Swiss Ink design:** soft neo-brutalism, hard black frames, offset shadows, and one highlighter yellow (`#FFE45C`) that only ever means *"now"*.
 
 ---

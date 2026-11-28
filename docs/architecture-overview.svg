@@ -203,7 +203,7 @@
     <text x="14" y="120" font-size="10" fill="#6B6A65">tasks, money, notes…</text>
 
     <text x="14" y="142" font-size="11" font-weight="700" fill="#141414">• Guardrails</text>
-    <text x="14" y="158" font-size="10" fill="#6B6A65">No delete tools for agents</text>
+    <text x="14" y="158" font-size="10" fill="#6B6A65">Delete only with an opt-in scope</text>
 
     <text x="14" y="180" font-size="11" font-weight="700" fill="#141414">• Audit Log</text>
     <text x="14" y="196" font-size="10" fill="#6B6A65">Every call logged &amp; visible</text>

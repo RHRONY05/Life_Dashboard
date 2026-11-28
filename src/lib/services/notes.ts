@@ -404,8 +404,20 @@ export async function updateNote(
   return mapNote(updated, path);
 }
 
-export async function deleteNote(ctx: Ctx, id: string): Promise<void> {
-  assertScope(ctx, "notes:write");
+/** What deleteNote removed: the page, its path, and how many sub-pages went with it. */
+export interface DeletedNote {
+  id: string;
+  title: string;
+  path: string;
+  subPages: number;
+}
+
+/**
+ * Deletes a page with all its sub-pages and all their images (DELETE /api/notes/[id]).
+ * Needs `notes:delete`. Returns what was deleted; an unknown id → NotFoundError.
+ */
+export async function deleteNote(ctx: Ctx, id: string): Promise<DeletedNote> {
+  assertScope(ctx, "notes:delete");
 
   const { data: allUserNotes } = await ctx.db
     .from("notes")
@@ -438,7 +450,18 @@ export async function deleteNote(ctx: Ctx, id: string): Promise<void> {
 
   const subtreeIds = collectSubtreeIds(id);
 
-  // Delete storage objects for all notes in subtree
+  // Delete from DB first (on delete cascade deletes children in DB), so a failed delete never
+  // loses the images of a page that still exists.
+  const { error: delErr } = await ctx.db
+    .from("notes")
+    .delete()
+    .eq("user_id", ctx.userId)
+    .eq("id", id);
+
+  if (delErr) throw delErr;
+
+  // Then delete the storage objects of every page in the subtree (best effort: a leftover file
+  // of a deleted page is only wasted space)
   for (const noteId of subtreeIds) {
     try {
       const folderPath = `${ctx.userId}/${noteId}`;
@@ -455,14 +478,23 @@ export async function deleteNote(ctx: Ctx, id: string): Promise<void> {
     }
   }
 
-  // Delete from DB (on delete cascade deletes children in DB)
-  const { error: delErr } = await ctx.db
-    .from("notes")
-    .delete()
-    .eq("user_id", ctx.userId)
-    .eq("id", id);
+  return {
+    id: target.id,
+    title: target.title,
+    path: flat.find((n) => n.id === id)?.path ?? target.title,
+    subPages: subtreeIds.length - 1,
+  };
+}
 
-  if (delErr) throw delErr;
+/**
+ * Agent tool delete_note: finds the page exactly like get_note (id, then exact path, then title;
+ * two pages with that title → conflict: ambiguous) and deletes it with all its sub-pages, as the
+ * owner route does. Needs `notes:delete`.
+ */
+export async function deleteNoteForAgent(ctx: Ctx, noteRef: string): Promise<DeletedNote> {
+  assertScope(ctx, "notes:delete");
+  const { id } = await resolveNoteInDb(ctx, noteRef);
+  return deleteNote(ctx, id);
 }
 
 export async function undoAgentEdit(ctx: Ctx, id: string): Promise<NoteDto> {

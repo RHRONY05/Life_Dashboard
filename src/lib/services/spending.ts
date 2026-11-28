@@ -390,22 +390,56 @@ export async function updateExpense(
   };
 }
 
+/** What delete_expense removed (for the audit summary). */
+export interface DeletedExpense {
+  id: string;
+  amount: number;
+  category: string;
+  note: string | null;
+  spentOn: string;
+}
+
+/**
+ * Deletes one expense row. Needs `money:delete` (and nothing else: no summary is read, because
+ * a delete scope does not include money:read). Returns what was deleted, or null when there was
+ * no such expense. Used by the agent tool delete_expense and by deleteExpense below.
+ * A payment todo that logged this expense keeps existing with expense_id = null.
+ */
+export async function deleteExpenseRow(
+  ctx: Ctx,
+  expenseId: string
+): Promise<DeletedExpense | null> {
+  assertScope(ctx, "money:delete");
+
+  const { data, error } = await ctx.db
+    .from("expenses")
+    .delete()
+    .eq("id", expenseId)
+    .eq("user_id", ctx.userId)
+    .select("id, amount_bdt, category, note, spent_on")
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+  return data
+    ? {
+        id: data.id,
+        amount: data.amount_bdt,
+        category: data.category,
+        note: data.note,
+        spentOn: data.spent_on,
+      }
+    : null;
+}
+
+/** DELETE /api/spending/[id]: deletes the expense (idempotent) and returns the new summary. */
 export async function deleteExpense(
   ctx: Ctx,
   expenseId: string,
   clock = new Date()
 ): Promise<{ summary: SpendingSummaryDto }> {
-  assertScope(ctx, "money:write");
-
-  const { error } = await ctx.db
-    .from("expenses")
-    .delete()
-    .eq("id", expenseId)
-    .eq("user_id", ctx.userId);
-
-  if (error) {
-    throw error;
-  }
+  await deleteExpenseRow(ctx, expenseId);
 
   const summary = await getSpendingSummary(ctx, clock);
 

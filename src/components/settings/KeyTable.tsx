@@ -1,56 +1,72 @@
 "use client";
 
-import { ApiKeyDto, Scope } from "@/lib/schemas";
+import { ApiKeyDto, DELETE_SCOPES, Scope } from "@/lib/schemas";
 import { Illustration } from "@/components/illustrations";
 import { KeyRound } from "lucide-react";
 
 interface KeyTableProps {
   keys: ApiKeyDto[];
+  onEditPermissions: (key: ApiKeyDto) => void;
   onRevoke: (key: ApiKeyDto) => void;
   onNewKey: () => void;
 }
 
+const DELETE_CHIP_LABELS: Record<(typeof DELETE_SCOPES)[number], string> = {
+  "tasks:delete": "tasks del",
+  "trackers:delete": "trackers del",
+  "money:delete": "money del",
+  "renewals:delete": "renewals del",
+  "links:delete": "links del",
+  "notes:delete": "notes del",
+};
+
 function renderScopeChips(scopes: Scope[]) {
-  const chips: { label: string; isWrite: boolean }[] = [];
+  const chips: { label: string; kind: "read" | "write" | "delete" }[] = [];
 
   if (scopes.includes("tasks:write")) {
-    chips.push({ label: "tasks rw", isWrite: true });
+    chips.push({ label: "tasks rw", kind: "write" });
   } else if (scopes.includes("tasks:read")) {
-    chips.push({ label: "tasks r", isWrite: false });
+    chips.push({ label: "tasks r", kind: "read" });
   }
 
   if (scopes.includes("trackers:write")) {
-    chips.push({ label: "trackers rw", isWrite: true });
+    chips.push({ label: "trackers rw", kind: "write" });
   } else if (scopes.includes("trackers:read")) {
-    chips.push({ label: "trackers r", isWrite: false });
+    chips.push({ label: "trackers r", kind: "read" });
   }
 
   if (scopes.includes("money:write")) {
-    chips.push({ label: "money rw", isWrite: true });
+    chips.push({ label: "money rw", kind: "write" });
   } else if (scopes.includes("money:read")) {
-    chips.push({ label: "money r", isWrite: false });
+    chips.push({ label: "money r", kind: "read" });
   }
 
   if (scopes.includes("renewals:write")) {
-    chips.push({ label: "renewals rw", isWrite: true });
+    chips.push({ label: "renewals rw", kind: "write" });
   } else if (scopes.includes("renewals:read")) {
-    chips.push({ label: "renewals r", isWrite: false });
+    chips.push({ label: "renewals r", kind: "read" });
   }
 
   if (scopes.includes("notes:write")) {
-    chips.push({ label: "notes rw", isWrite: true });
+    chips.push({ label: "notes rw", kind: "write" });
   } else if (scopes.includes("notes:read")) {
-    chips.push({ label: "notes r", isWrite: false });
+    chips.push({ label: "notes r", kind: "read" });
   }
 
   if (scopes.includes("links:write")) {
-    chips.push({ label: "links rw", isWrite: true });
+    chips.push({ label: "links rw", kind: "write" });
   } else if (scopes.includes("links:read")) {
-    chips.push({ label: "links r", isWrite: false });
+    chips.push({ label: "links r", kind: "read" });
   }
 
   if (scopes.includes("activity:read")) {
-    chips.push({ label: "activity r", isWrite: false });
+    chips.push({ label: "activity r", kind: "read" });
+  }
+
+  for (const delScope of DELETE_SCOPES) {
+    if (scopes.includes(delScope)) {
+      chips.push({ label: DELETE_CHIP_LABELS[delScope], kind: "delete" });
+    }
   }
 
   return (
@@ -58,7 +74,18 @@ function renderScopeChips(scopes: Scope[]) {
       {chips.map((c) => (
         <span
           key={c.label}
-          className={`scope ${c.isWrite ? "w" : ""}`}
+          data-scope-kind={c.kind}
+          className={`scope ${c.kind === "write" ? "w" : ""} ${
+            c.kind === "delete" ? "font-semibold" : ""
+          }`}
+          style={
+            c.kind === "delete"
+              ? {
+                  backgroundColor: "var(--danger-soft)",
+                  color: "var(--danger-text)",
+                }
+              : undefined
+          }
         >
           {c.label}
         </span>
@@ -97,7 +124,12 @@ function formatDate(dateStr: string): string {
   });
 }
 
-export function KeyTable({ keys, onRevoke, onNewKey }: KeyTableProps) {
+export function KeyTable({
+  keys,
+  onEditPermissions,
+  onRevoke,
+  onNewKey,
+}: KeyTableProps) {
   if (keys.length === 0) {
     return (
       <div className="card empty text-center py-10 px-4">
@@ -151,18 +183,28 @@ export function KeyTable({ keys, onRevoke, onNewKey }: KeyTableProps) {
                   <td>{renderScopeChips(k.scopes)}</td>
                   <td className="text-ink-3">{formatRelative(k.lastUsedAt)}</td>
                   <td className="text-ink-3">{formatDate(k.createdAt)}</td>
-                  <td className="text-right">
+                  <td className="text-right whitespace-nowrap">
                     {isRevoked ? (
                       <span className="text-ink-3 text-xs">
                         revoked {formatDate(k.revokedAt!)}
                       </span>
                     ) : (
-                      <button
-                        onClick={() => onRevoke(k)}
-                        className="btn btn-ghost btn-sm text-danger hover:bg-danger-soft"
-                      >
-                        Revoke
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onEditPermissions(k)}
+                          className="btn btn-ghost btn-sm text-ink-2 hover:text-ink"
+                        >
+                          Edit permissions
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRevoke(k)}
+                          className="btn btn-ghost btn-sm text-danger hover:bg-danger-soft"
+                        >
+                          Revoke
+                        </button>
+                      </div>
                     )}
                   </td>
                 </tr>
@@ -177,7 +219,13 @@ export function KeyTable({ keys, onRevoke, onNewKey }: KeyTableProps) {
         {keys.map((k) => {
           const isRevoked = k.revokedAt !== null;
           return (
-            <div key={k.id} className="p-3.5 flex flex-col gap-2 min-w-0 overflow-hidden">
+            <div
+              key={k.id}
+              data-key-card={k.prefix}
+              className={`p-3.5 flex flex-col gap-2.5 min-w-0 overflow-hidden ${
+                isRevoked ? "opacity-75" : ""
+              }`}
+            >
               <div className="flex items-start justify-between gap-2 min-w-0">
                 <div className="min-w-0 flex-1">
                   <b className={`truncate block ${isRevoked ? "text-ink-3 font-normal text-sm" : "font-semibold text-ink text-sm"}`}>
@@ -187,16 +235,26 @@ export function KeyTable({ keys, onRevoke, onNewKey }: KeyTableProps) {
                     {k.prefix}… · {isRevoked ? `revoked ${formatDate(k.revokedAt!)}` : `used ${formatRelative(k.lastUsedAt)}`}
                   </div>
                 </div>
-                {!isRevoked && (
+              </div>
+              <div className="min-w-0 max-w-full overflow-hidden">{renderScopeChips(k.scopes)}</div>
+              {!isRevoked && (
+                <div className="flex items-center gap-2 pt-1.5 border-t border-[var(--line)]">
                   <button
+                    type="button"
+                    onClick={() => onEditPermissions(k)}
+                    className="btn btn-ghost btn-sm text-ink-2 hover:text-ink min-h-[44px] flex-1 justify-center"
+                  >
+                    Edit permissions
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => onRevoke(k)}
-                    className="btn btn-ghost btn-sm text-danger text-xs px-2 h-8 flex-shrink-0"
+                    className="btn btn-ghost btn-sm text-danger hover:bg-danger-soft min-h-[44px] flex-1 justify-center"
                   >
                     Revoke
                   </button>
-                )}
-              </div>
-              <div className="min-w-0 max-w-full overflow-hidden">{renderScopeChips(k.scopes)}</div>
+                </div>
+              )}
             </div>
           );
         })}

@@ -64,7 +64,20 @@ export type ToolName =
   | "undo_payment_paid"
   | "add_expenses"
   | "add_link"
-  | "update_link";
+  | "update_link"
+  // V14 delete tools (each needs its family's :delete scope; never in a default or preset)
+  | "delete_task"
+  | "delete_list"
+  | "clear_done_in_list"
+  | "delete_tracker"
+  | "delete_tracker_item"
+  | "delete_money_entry"
+  | "delete_person"
+  | "delete_expense"
+  | "delete_payment_todo"
+  | "delete_renewal"
+  | "delete_link"
+  | "delete_note";
 
 export const TOOL_SCOPE: Record<ToolName, Scope | null> = {
   whoami: null,
@@ -126,6 +139,18 @@ export const TOOL_SCOPE: Record<ToolName, Scope | null> = {
   add_expenses: "money:write",
   add_link: "links:write",
   update_link: "links:write",
+  delete_task: "tasks:delete",
+  delete_list: "tasks:delete",
+  clear_done_in_list: "tasks:delete",
+  delete_tracker: "trackers:delete",
+  delete_tracker_item: "trackers:delete",
+  delete_money_entry: "money:delete",
+  delete_person: "money:delete",
+  delete_expense: "money:delete",
+  delete_payment_todo: "money:delete",
+  delete_renewal: "renewals:delete",
+  delete_link: "links:delete",
+  delete_note: "notes:delete",
 };
 
 /**

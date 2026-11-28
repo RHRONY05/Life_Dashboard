@@ -45,7 +45,7 @@ scoped keys.
 | CV5 | keep something worth keeping | **Save as note** copies Scratch into a new saved note (database), with its images. The title comes from the first line. Scratch stays as it is; the toast offers **Clear Scratch**. |
 | CV6 | find, open, edit and delete my saved pages, on any device | The UI calls saved notes **pages**. Pages pane: a tree, search by title and text. A page autosaves as I type and never warns about a change I made myself. Delete with confirmation (its sub-pages and images go too). Max 300 pages. |
 | CV7 | paste screenshots without worrying about size | Images are shrunk in the browser (longest side 1600 px, WebP) before they're stored. Max 1 MB each after that. |
-| CV8 | let my agents see which pages I have, read them, create pages and edit them when I ask ("add WeasyPrint to my DevTools page under Libraries") | MCP (05): `list_notes` (the tree with paths and section headings), `get_note` (Markdown), `create_note` (optionally as a sub-page), `append_to_note`, `replace_note_section`, `update_note`. Agents write normal Markdown and the page shows it formatted. Agents can't delete or move pages. Never Scratch. |
+| CV8 | let my agents see which pages I have, read them, create pages and edit them when I ask ("add WeasyPrint to my DevTools page under Libraries") | MCP (05): `list_notes` (the tree with paths and section headings), `get_note` (Markdown), `create_note` (optionally as a sub-page), `append_to_note`, `replace_note_section`, `update_note`. Agents write normal Markdown and the page shows it formatted. Agents can't move pages, and delete one only with `notes:delete` (`delete_note`). Never Scratch. |
 | CV9 | put pages inside pages (DevTools → Backend tips, UI-UX tips, Shortcut commands) | **New sub-page** from a page's `⋯` or the "Sub-pages" list at the bottom of a page. Max 3 levels. A breadcrumb shows where I am. **Move to…** puts a page under another page or at the top level. |
 | CV10 | open several pages at once and switch between them | A tab bar above the editor: Scratch is always the first tab, then up to 8 open pages. Opening a page from the tree focuses its tab or opens a new one. `Alt+1…9` switches, `Alt+W` closes. Open tabs are remembered on this device. |
 | CV11 | fold long sections of a reference page | A chevron beside each H1–H3 folds everything under it until the next heading of the same or a higher level. Remembered per page on this device. Folding never changes the page itself. |
@@ -84,16 +84,17 @@ scoped keys.
 | A1 | create an API key for an agent, choose what it may do, and copy it once | Name + scope checkboxes (read checked, write unchecked by default). Dialog shows the key once with ready-to-paste MCP configs. |
 | A2 | revoke one agent's key without touching the others | Immediate. Revoked keys stay listed (greyed) for the log. |
 | A3 | see what each agent did | Activity log: time, agent, tool, result (ok / denied / error / rate limited), short summary. |
-| A4 | let agents read and update tasks, trackers, money and renewals through MCP | Only within their scopes. No deletes. See `05-MCP-AND-KEYS.md`. |
+| A4 | let agents read and update tasks, trackers, money, renewals, links and pages through MCP | Only within their scopes. See `05-MCP-AND-KEYS.md`. |
+| A5 | let one agent delete things, only when I allow it, and take that back at any time | Delete scopes (`tasks:delete`, `trackers:delete`, `money:delete`, `renewals:delete`, `links:delete`, `notes:delete`) are **never on by default** or in a preset. I switch them on or off on an existing key in Settings → API keys; it applies to the agent's next call. Agents delete only when I clearly ask; deletes are permanent and each one shows in the Activity log (in red) with what was deleted. (Decided 2026-11-28, re-opening "agents get no delete".) |
 | E1 | check that reminder email works | "Send test email" in Settings. |
 
 ## Out of scope (do NOT build)
 Money v2: bank or bKash sync, receipts or photos, currencies other than BDT in Money, per-category
 budgets, custom categories (the 9 are fixed), charts, splitting bills between people or groups,
 sending SMS/WhatsApp from the app (reminders are copied text), interest or due dates on IOUs,
-importing from files (only pasted text), agents editing or deleting IOU entries.
+importing from files (only pasted text).
 Multiple users, sign-up, password reset, a public REST API for agents (agents use MCP only), OAuth
-for MCP, delete tools for agents, an approval queue for agent actions, drag-and-drop reordering (lists use menu / `Alt+↑/↓`), nested lists, dates or reminders inside lists, list templates,
+for MCP, agent deletes without a delete scope Rony switched on, an approval queue for agent actions, drag-and-drop reordering (lists use menu / `Alt+↑/↓`), nested lists, dates or reminders inside lists, list templates,
 recurring tasks, priorities/labels/subtasks, a calendar or history view beyond Yesterday + "Older
 unfinished", habits, goals, per-category budgets, custom spending categories, income tracking, recurring
 expenses, importing from bKash/bank, linking spending to IOUs, currency conversion, receipts or

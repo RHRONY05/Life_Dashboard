@@ -189,12 +189,16 @@ If the change leaves a non-`free` cycle without a `renewsOn` (or sets an impossi
 ### `PATCH /api/links/[id]` input `{ title?, url?, icon? }` → `Link`. `DELETE` → 204.
 The same `createLink` / `updateLink` services back the agent tools `add_link` / `update_link` (05), which need the `links:write` scope; the owner needs no scope. The other V13 agent tools reuse the services of `POST /api/tasks/move-unfinished`, `PATCH /api/tasks/[id]` (`reorder`), `PATCH /api/lists/[id]`, `PATCH /api/trackers/[id]`, `PATCH /api/tracker-items/[id]`, `PATCH /api/money/entries/[id]`, `POST /api/money/people/[id]/settle`, `PATCH /api/money/people/[id]`, `POST /api/money/import`, `PATCH /api/spending/[id]`, `PUT /api/settings/budget`, `PATCH /api/payment-todos/[id]` and `POST /api/payment-todos/[id]/unpaid` unchanged.
 
+**Delete routes and agents (V14).** Every `DELETE` route above (and `POST /api/lists/[id]/clear-done`) calls a service that asserts the family's delete scope (`tasks:delete`, `trackers:delete`, `money:delete`, `renewals:delete`, `links:delete`, `notes:delete`); the owner passes, so the routes' responses are unchanged. The services now also return what they deleted (the agent delete tools of 05 §4 pass it on for the audit summary); the routes ignore it. Unknown ids keep their old answer: 204 for tasks, lists, money entries, people, spending (`{ summary }`), payment todos and renewals; 404 for trackers, tracker items, links and notes. `DELETE /api/spending/[id]` = `deleteExpenseRow` (needs `money:delete` only) + the summary.
+
 ## Agents (owner side; the agent side is in 05)
 ### `GET /api/keys`
 `{ keys: { id; name; prefix; scopes: string[]; createdAt; lastUsedAt: string|null; revokedAt: string|null }[] }`: active first (newest first), then revoked.
 ### `POST /api/keys`
-Input: `{ name (1–40), scopes: Scope[] (≥1, from the list in 05) }`. 11th active key → 409 `limit_reached`; duplicate active name → 409 `duplicate_name`.
+Input: `{ name (1–40), scopes: Scope[] (≥1, from the list in 05; duplicates dropped) }`. 11th active key → 409 `limit_reached`; duplicate active name → 409 `duplicate_name`.
 Output (201): `{ key: <the list row>, secret: "ld_…" }`. The **only** time `secret` is ever returned. It is never logged.
+### `PATCH /api/keys/[id]`
+Changes an **active** key's scopes, e.g. to switch a delete scope on or off (V14). Input: `{ scopes: Scope[] }` (≥ 1, every value from the list in 05, duplicates dropped; the list **replaces** the old one). Output (200): the list row with the new `scopes` (never `key_hash` or the secret). The key string doesn't change; the agent's **next** MCP request gets the new tool list. Errors: no session → 401; empty, unknown or missing scopes → 400 `invalid_input`; unknown id (or not a uuid) → 404 `not_found`; revoked key → 409 `conflict` with `details.reason = "revoked"` (make a new key instead). Service `updateKeyScopes` (`services/keys.ts`) also refuses an agent ctx (`ScopeError`).
 ### `POST /api/keys/[id]/revoke` → the list row (`revokedAt` set). Already revoked → 200 unchanged.
 ### `GET /api/audit?before=<id>&keyId=<uuid>`
 50 rows, newest first. `before` = cursor (the smallest id from the previous page).

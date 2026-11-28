@@ -1,4 +1,4 @@
-import { Ctx, assertScope, ScopeError } from "@/lib/ctx";
+import { Ctx, assertScope } from "@/lib/ctx";
 import {
   RenewalDto,
   RenewalsResponseDto,
@@ -262,21 +262,29 @@ export async function updateRenewal(
   return mapRenewalRow(data as RawRenewalRow, today);
 }
 
-export async function deleteRenewal(ctx: Ctx, id: string): Promise<void> {
-  // Agents get no delete capability per 05 §3
-  if (ctx.actor.type === "agent") {
-    throw new ScopeError("Agents are not allowed to delete renewals");
-  }
+/**
+ * Deletes a renewal (DELETE /api/renewals/[id], agent tool delete_renewal). Needs
+ * `renewals:delete`. Returns what was deleted, or null when there was no such renewal (the owner
+ * route stays 204 either way). Its reminder_log rows cascade.
+ */
+export async function deleteRenewal(
+  ctx: Ctx,
+  id: string
+): Promise<{ id: string; name: string } | null> {
+  assertScope(ctx, "renewals:delete");
 
-  const { error } = await ctx.db
+  const { data, error } = await ctx.db
     .from("renewals")
     .delete()
     .eq("id", id)
-    .eq("user_id", ctx.userId);
+    .eq("user_id", ctx.userId)
+    .select("id, name")
+    .maybeSingle();
 
   if (error) {
     throw new Error(`Failed to delete renewal: ${error.message}`);
   }
+  return data ? { id: data.id, name: data.name } : null;
 }
 
 export async function markRenewed(ctx: Ctx, id: string): Promise<RenewalDto> {

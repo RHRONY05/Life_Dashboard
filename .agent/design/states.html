@@ -50,7 +50,7 @@
     <span class="badge b-neutral">In 10 days</span>
     <span class="badge b-neutral">skipped</span>
     <span class="res ok">ok</span><span class="res denied">denied</span><span class="res error">error</span><span class="res rl">rate limited</span>
-    <span class="scope w">tasks rw</span><span class="scope">money r</span>
+    <span class="scope w">tasks rw</span><span class="scope">money r</span><span class="scope" style="background:var(--danger-soft);color:var(--danger-text);font-weight:600">money del</span>
     <span class="nbadge">1</span><span class="nbadge danger">2</span>
   </div>
   <div class="rowx" style="margin-top:12px">
@@ -150,7 +150,23 @@
         <div>Renewals</div><div class="c"><span class="check on"><i data-lucide="check"></i></span></div><div class="c"><span class="check"></span></div>
         <div>Quick links</div><div class="c"><span class="check on"><i data-lucide="check"></i></span></div><div class="c muted">—</div>
       </div>
-      <p style="font-size:var(--text-xs);color:var(--ink-3);margin:8px 0 0">Agents can never delete anything.</p>
+      <div style="margin-top:12px;border:1px solid color-mix(in srgb, var(--danger) 50%, transparent);border-radius:var(--radius-md);background:color-mix(in srgb, var(--danger-soft) 35%, transparent);overflow:hidden">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:9px 12px;color:var(--danger-text);font-size:var(--text-sm);font-weight:600">
+          <span style="display:flex;align-items:center;gap:8px"><i data-lucide="alert-triangle" class="sm" style="color:var(--danger)"></i>Allow deleting</span>
+          <i data-lucide="chevron-down" class="sm"></i>
+        </div>
+        <div style="padding:10px 12px 12px;border-top:1px solid color-mix(in srgb, var(--danger) 25%, transparent)">
+          <p style="font-size:var(--text-xs);color:var(--danger-text);margin:0 0 10px;line-height:1.45">Deleting is permanent. Only turn this on for an assistant you trust, and only for what it really needs.</p>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:var(--text-xs)">
+            <div style="display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid color-mix(in srgb, var(--danger) 25%, transparent);border-radius:var(--radius-sm);background:var(--surface)"><span class="check" style="border-color:var(--danger)"></span>Tasks &amp; lists</div>
+            <div style="display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid color-mix(in srgb, var(--danger) 25%, transparent);border-radius:var(--radius-sm);background:var(--surface)"><span class="check" style="border-color:var(--danger)"></span>Trackers</div>
+            <div style="display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid color-mix(in srgb, var(--danger) 25%, transparent);border-radius:var(--radius-sm);background:var(--surface)"><span class="check" style="border-color:var(--danger)"></span>Money</div>
+            <div style="display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid color-mix(in srgb, var(--danger) 25%, transparent);border-radius:var(--radius-sm);background:var(--surface)"><span class="check" style="border-color:var(--danger)"></span>Renewals</div>
+            <div style="display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid color-mix(in srgb, var(--danger) 25%, transparent);border-radius:var(--radius-sm);background:var(--surface)"><span class="check" style="border-color:var(--danger)"></span>Quick links</div>
+            <div style="display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid color-mix(in srgb, var(--danger) 25%, transparent);border-radius:var(--radius-sm);background:var(--surface)"><span class="check" style="border-color:var(--danger)"></span>Canvas pages</div>
+          </div>
+        </div>
+      </div>
       <div class="dialog-foot"><button class="btn btn-ghost">Cancel</button><button class="btn btn-primary"><i data-lucide="key-round"></i>Create key</button></div>
     </div>
 
