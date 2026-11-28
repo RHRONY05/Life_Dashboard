@@ -4,7 +4,8 @@ Four layers plus an MCP client check. All must be green before a task is ticked 
 
 | Layer | Tool | Command | What it covers |
 |---|---|---|---|
-| Unit | Vitest (+ `fast-check`) | `npm run test` | Pure logic in `src/lib/domain/` (07: dates, board, money, renewals, trackers, audit, keys), Zod schemas, property-based invariants (`tests/unit/properties.test.ts`), and Asia/Dhaka boundary/timezone cases (`tests/unit/boundaries.test.ts`). |
+| Unit | Vitest (+ `fast-check`) | `npm run test` | Pure logic in `src/lib/domain/` (07: dates, board, money, renewals, trackers, audit, keys), Zod schemas, property-based invariants (`tests/unit/properties.test.ts`), Asia/Dhaka boundary/timezone cases (`tests/unit/boundaries.test.ts`), and mutation-kill regression tests (`tests/unit/mutation-kills.test.ts`). |
+| Mutation | Stryker (`@stryker-mutator/core` + `@stryker-mutator/vitest-runner`) | `npm run test:mutation` | Mutates pure logic in `src/lib/domain/**/*.ts` and runs the Vitest unit suite (`vitest.config.ts`, excluding `*.int.test.ts` and `tests/e2e/**`). Writes clear-text summary plus HTML/JSON reports to `reports/mutation/` (git-ignored). |
 | Integration | Vitest (`*.int.test.ts`, `vitest.int.config.ts`) | `npm run test:int` | Services and route handlers against the real Supabase project as the **e2e user**, for both owner context and agent context. Email mocked. |
 | End-to-end | Playwright | `npm run test:e2e` | Browser flows on `desktop`, `mobile`, `firefox`, and `webkit` projects, plus the `api` project (MCP over HTTP with the official SDK client). |
 | Performance + a11y | Lighthouse (Chrome DevTools MCP `lighthouse_audit`, or the `performance-audit` skill) + axe | — | Scores on mobile and desktop, recorded in PROGRESS.md. |
@@ -77,6 +78,31 @@ Record every score in PROGRESS.md. If a target is missed, fix the cause and re-r
   - Required: `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
   - Optional: `E2E_EMAIL` (defaults to `e2e+vocab@gmail.com` in helpers), `E2E_PASSWORD`, `CRON_SECRET` (falls back to a CI placeholder).
 
+## Mutation testing
+Configured in `stryker.config.json` with `@stryker-mutator/vitest-runner` (`perTest` coverage, `concurrency: 4`, incremental cache at `reports/mutation/stryker-incremental.json`).
+
+- **Full domain run:** `npm run test:mutation` (mutates all 11 files in `src/lib/domain/**/*.ts` against the unit suite; never runs integration or E2E tests).
+- **Targeted file re-run:** `npx stryker run --force --mutate "src/lib/domain/money.ts,src/lib/domain/spending.ts,src/lib/domain/dates.ts"` (use `--force` after adding tests for top-level static constants so cached static mutant results are re-evaluated).
+- **HTML report:** `reports/mutation/mutation.html` (git-ignored under `/reports`).
+
+### Mutation scores (`src/lib/domain/**/*.ts`)
+Scores before and after adding `tests/unit/mutation-kills.test.ts` targeting the 3 critical money & date modules (`dates.ts`, `spending.ts`, `money.ts`):
+
+| File | Mutants | Before | After | Killed (+Timeout) | Survived | No cov | Notes |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `dates.ts` | 97 | 68.04% | **83.51%** | 81 | 16 | 0 | All 16 remaining are equivalent (`L69` fast-path guard redundant with `Date.UTC` round-trip; `L72–74` mutually redundant for years `>= 0100`). |
+| `spending.ts` | 146 | 67.81% | **99.32%** | 145 | 1 | 0 | 1 equivalent TS null-narrowing guard (`budget !== null` in `L159`, since `null > 0` is `false` in JS). |
+| `money.ts` | 521 | 71.79% | **93.28%** | 486 | 21 | 14 | All 35 remaining are equivalent or unreachable dead code (`L354–358` shadowed by `L352`; `L366`/`L450` duplicate `no_amount` guards; zero-addition no-ops; redundant `.trim()`). |
+| `csv.ts` | 51 | 100.00% | 100.00% | 51 | 0 | 0 | Full kill rate via `csv.test.ts` + `properties.test.ts`. |
+| `keys.ts` | 118 | 91.53% | 91.53% | 108 | 10 | 0 | — |
+| `board.ts` | 127 | 88.19% | 88.19% | 112 | 8 | 7 | — |
+| `like.ts` | 23 | 86.96% | 86.96% | 20 | 2 | 1 | — |
+| `renewals.ts` | 311 | 75.24% | 75.24% | 234 | 69 | 8 | — |
+| `trackers.ts` | 78 | 74.36% | 74.36% | 58 | 20 | 0 | — |
+| `canvas.ts` | 604 | 54.64% | 54.64% | 330 (329 + 1 timeout) | 195 | 79 | — |
+| `audit.ts` | 392 | 29.08% | 29.08% | 114 | 46 | 232 | — |
+| **All files** | **2,468** | **63.45%** | **70.46%** | **1,739** | **388** | **341** | Covered score: `74.75%` → `81.76%`. |
+
 ## Scripts in package.json
-`test`, `test:int`, `test:e2e`, `test:all` (= typecheck + lint + test + test:int + test:e2e).
-Dev dependencies allowed: `@playwright/test`, `@axe-core/playwright`, `@types/nodemailer`, `fast-check` (the MCP SDK is already a dependency).
+`test`, `test:unit`, `test:mutation`, `test:int`, `test:e2e`, `test:all` (= typecheck + lint + test + test:int + test:e2e).
+Dev dependencies allowed: `@playwright/test`, `@axe-core/playwright`, `@types/nodemailer`, `fast-check`, `@stryker-mutator/core`, `@stryker-mutator/vitest-runner` (the MCP SDK is already a dependency).

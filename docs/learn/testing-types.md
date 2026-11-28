@@ -85,16 +85,16 @@ The fix is a **layered testing toolbox**: cheap, millisecond checks catch math a
 | 18 | **CI (Continuous Integration)** | Automatically runs typecheck, lint, unit tests, and production build on every push and PR to `main`. | `.github/workflows/ci.yml` | Always-on safety net so broken code can never sneak into `main`. |
 | 19 | **Property-based** | Generates hundreds of random inputs and checks universal invariants (e.g. "balance never depends on entry order") instead of single examples. | `tests/unit/properties.test.ts` (`fast-check`) | For parsers, formatters, financial math, and date cycles where hand-picked examples miss weird inputs. |
 | 20 | **Boundary / Timezone** | Tests exact cutoffs (`23:59:59` vs `00:00:00` in `Asia/Dhaka`), month-ends, leap day `2028-02-29`, year-ends, and Sat→Fri week edges. | `tests/unit/boundaries.test.ts`, `tests/unit/dates.test.ts` | For any code using dates, clocks, streaks, budgets, or weekly/monthly rollups. |
+| 21 | **Mutation** | Deliberately injects small bugs ("mutants", like flipping `>` to `>=`) into source code and scores `killed mutants / total mutants` to expose weak assertions. | `stryker.config.json`, `npm run test:mutation` (`@stryker-mutator/core` + `@stryker-mutator/vitest-runner` on `src/lib/domain/**/*.ts`), `tests/unit/mutation-kills.test.ts`, HTML report in `reports/mutation/` | When you already have high line coverage and want to prove your assertions actually catch subtle boundary bugs. |
 
 #### B. Planned in V16 (Next Half of This Milestone)
 
 | # | Test Type | One-Line Viva Definition | Planned Location & How It Will Work Here | When to Use It |
 |---|---|---|---|---|
-| 21 | **Fuzz** | Throws random, malformed, and unexpected-type arguments at interfaces to prove they never crash (`500` / unhandled exception). | **Planned in V16** (MCP fuzz suite): call all 38+ MCP tools with garbage types, empty strings, huge strings, and null bytes; pass = clean `invalid_input` / domain error, never `server_error` or crash. | For public or AI-facing entry points where callers send unpredictable payloads. |
-| 22 | **Concurrency** | Fires overlapping requests at the exact same moment to catch race conditions and lost updates. | **Planned in V16** (integration concurrency test): fire owner + agent note edits together → stale `409` conflict with no lost update; fire two `mark_payment_paid` calls via `Promise.all` → paid exactly once. | For shared records, optimistic locking (`baseUpdatedAt`), and idempotent state transitions. |
-| 23 | **DAST security scan** | Dynamic Application Security Testing: scans the running app from the outside for missing headers, XSS, cookie flaws, and leaks. | **Planned in V16** (OWASP ZAP baseline via Docker): passive-only scan against production (`dashboard.rhrony05.me`); fix any high or medium alerts. | Before launch and after auth, CSP, or header changes (never run active attacks on prod). |
-| 24 | **Load / Stress** | Simulates rising concurrent traffic to measure tail latency (p95) and find the breaking point. | **Planned in V16** (k6 via Docker against local server): ramp virtual users calling MCP `get_board` + `add_task`, recording p95 response time and where rate limits or DB connections saturate. | Before expecting heavy automation or multi-agent bursts. |
-| 25 | **Mutation** | Deliberately injects small bugs ("mutants", like flipping `<` to `<=`) into source code and scores `killed mutants / total mutants`. | **Planned in V16** (`@stryker-mutator/core` on `src/lib/domain/`): compute mutation score (`killed / total`) and add tests for surviving mutants in money or dates. | When you have high line coverage and want to prove your assertions are actually strong. |
+| 22 | **Fuzz** | Throws random, malformed, and unexpected-type arguments at interfaces to prove they never crash (`500` / unhandled exception). | **Planned in V16** (MCP fuzz suite): call all 38+ MCP tools with garbage types, empty strings, huge strings, and null bytes; pass = clean `invalid_input` / domain error, never `server_error` or crash. | For public or AI-facing entry points where callers send unpredictable payloads. |
+| 23 | **Concurrency** | Fires overlapping requests at the exact same moment to catch race conditions and lost updates. | **Planned in V16** (integration concurrency test): fire owner + agent note edits together → stale `409` conflict with no lost update; fire two `mark_payment_paid` calls via `Promise.all` → paid exactly once. | For shared records, optimistic locking (`baseUpdatedAt`), and idempotent state transitions. |
+| 24 | **DAST security scan** | Dynamic Application Security Testing: scans the running app from the outside for missing headers, XSS, cookie flaws, and leaks. | **Planned in V16** (OWASP ZAP baseline via Docker): passive-only scan against production (`dashboard.rhrony05.me`); fix any high or medium alerts. | Before launch and after auth, CSP, or header changes (never run active attacks on prod). |
+| 25 | **Load / Stress** | Simulates rising concurrent traffic to measure tail latency (p95) and find the breaking point. | **Planned in V16** (k6 via Docker against local server): ramp virtual users calling MCP `get_board` + `add_task`, recording p95 response time and where rate limits or DB connections saturate. | Before expecting heavy automation or multi-agent bursts. |
 | 26 | **Agent evaluation** | Grades a real AI assistant end-to-end on natural-language tasks to verify tool choice and DB side effects. | **Planned in V16** (Claude Code + temporary e2e key): run 10 plain-English prompts (e.g. *"I lent Rafi 500 for lunch"*) and verify right tools called, right rows written, no extra mutations. | Whenever changing MCP tool names, descriptions, or system instructions. |
 | 27 | **User Acceptance (UAT)** | Final check by the actual user (Rony) that the live app fits real daily life and milestone goals. | `.agent/01-PRODUCT.md`, `.agent/PROGRESS.md` ("Human steps"), `docs/milestones/M1.md`–`M5.md` | At the end of each milestone on the live production URL before declaring the feature ready. |
 
@@ -212,6 +212,40 @@ The main `ci` job uses `permissions: contents: read` and harmless placeholder en
   run: npm run build
 ```
 
+### Example 6: Mutation Testing (`stryker.config.json` + `tests/unit/mutation-kills.test.ts`)
+
+Running `npm run test:mutation` runs Stryker (`@stryker-mutator/core` + `@stryker-mutator/vitest-runner`) over all 11 pure domain files in `src/lib/domain/**/*.ts` (2,468 mutants). Even though `src/lib/domain/spending.ts` had **100% statement coverage** in unit tests (`0` uncovered mutants), Stryker exposed a real assertion blind spot on line 159:
+
+```typescript
+// src/lib/domain/spending.ts:159 — Original code:
+const budgetPct =
+  budget !== null && budget > 0 ? Math.round((monthTotal / budget) * 100) : null;
+
+// Mutant injected by Stryker (EqualityOperator: `>` flipped to `>=`):
+const budgetPct =
+  budget !== null && budget >= 0 ? Math.round((monthTotal / budget) * 100) : null;
+```
+
+- **Why this mutant survived initially:** Existing tests checked `budget = 8000` and `budget = null`, never `budget = 0`. Under `budget >= 0`, passing a `৳0` budget divides by zero and returns `Infinity` (or `NaN` when `monthTotal === 0`) instead of `null` — yet every existing test still passed!
+- **The unit test that killed it (`tests/unit/mutation-kills.test.ts`):**
+
+```typescript
+it("summariseSpending returns null budgetPct when budget is 0 (avoids NaN/Infinity)", () => {
+  const expenses: ExpenseLike[] = [
+    { spentOn: "2026-11-02", category: "food", amount: 250 },
+  ];
+  const summaryWithSpend = summariseSpending(expenses, "2026-11-02", 0);
+  expect(summaryWithSpend.budgetLeft).toBe(-250);
+  expect(summaryWithSpend.budgetPct).toBeNull();
+
+  const summaryEmpty = summariseSpending([], "2026-11-02", 0);
+  expect(summaryEmpty.budgetLeft).toBe(0);
+  expect(summaryEmpty.budgetPct).toBeNull();
+});
+```
+
+Adding 19 targeted tests in `tests/unit/mutation-kills.test.ts` raised the mutation scores on the three critical money & date modules dramatically (`spending.ts` `67.81% → 99.32%`, `money.ts` `71.79% → 93.28%`, `dates.ts` `68.04% → 83.51%`, overall `63.45% → 70.46%`). Every remaining survivor in those three files is an **equivalent mutant** (code whose mutated form produces identical observable behaviour, such as `p.balance > 0` → `p.balance >= 0` in `moneyTotals`, where adding `0` is a no-op, or dead code shadowed by an earlier regex strip).
+
 ---
 
 ## 4. Production Gotchas (Real Lessons from Building This App)
@@ -261,7 +295,7 @@ The main `ci` job uses `permissions: contents: read` and harmless placeholder en
    Property-based testing checks domain invariants on valid/structured random data; fuzzing bombards an API/MCP interface with garbage, unexpected types, and malformed payloads to prove it never crashes (`500`).
 
 10. **What is mutation testing?**  
-    A tool (Stryker) deliberately injects small bugs ("mutants", like changing `+` to `-` or `<` to `<=`) into your code; **mutation score = killed mutants / total mutants** (any mutant that doesn't fail a test "survived" and reveals a weak assertion).
+    A tool (Stryker, run via `npm run test:mutation` on `src/lib/domain/`) deliberately injects small bugs ("mutants", like flipping `budget > 0` to `budget >= 0` in `spending.ts`) into your code; **mutation score = killed mutants / total mutants**. Any mutant that doesn't fail a test "survived" and reveals either a weak assertion (like missing a `budget = 0` test despite 100% line coverage) or an **equivalent mutant** whose behaviour cannot differ (like adding `0`).
 
 11. **What is regression testing vs smoke testing?**  
     Smoke testing is a quick sanity check that the app starts and core screens load (`smoke.spec.ts`); regression testing re-runs the full test suite after edits to confirm nothing old broke.
