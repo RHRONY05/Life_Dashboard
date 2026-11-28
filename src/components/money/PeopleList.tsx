@@ -131,73 +131,77 @@ export function PeopleList({
             "person flex items-center gap-3.5 px-4 py-3 border-t border-[var(--line)] cursor-pointer transition-colors group",
             isSelected && "on bg-[var(--surface-2)]"
           )}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              onSelectPerson(p.id);
-            }
-          }}
         >
-          <span className="pav flex-none">{initial}</span>
-          <div className="t flex-1 min-w-0">
-            <b className="block font-semibold text-[var(--text-sm)] text-[var(--ink)] truncate">
-              {p.name}
-            </b>
-            {!isSettled && p.recent && p.recent.length > 0 ? (
-              <div className="bk flex items-center gap-1 mt-0.5 flex-wrap">
-                {p.entriesCount && p.entriesCount > p.recent.length && (
-                  <i className="text-[var(--text-2xs)] text-[var(--ink-3)] not-italic">…</i>
-                )}
-                {p.recent.map((r, idx) => {
-                  const isPos = r.signed > 0;
-                  return (
-                    <i
-                      key={idx}
-                      className={clsx(
-                        isPos ? "p text-[var(--success-text)] font-semibold" : "m text-[var(--danger-text)] font-semibold",
-                        "not-italic text-[var(--text-2xs)]"
-                      )}
-                    >
-                      {isPos ? "+" : "−"}
-                      {new Intl.NumberFormat("en-IN").format(Math.abs(r.signed))}
-                    </i>
-                  );
-                })}
-                {p.lastNote && (
-                  <em className="text-[var(--text-2xs)] text-[var(--ink-3)] not-italic">
-                    · {p.lastNote}
-                  </em>
-                )}
-              </div>
-            ) : (
-              <span className="text-[var(--text-xs)] text-[var(--ink-3)] block truncate">
-                {p.lastEntryDate ? `Last entry ${formatDayShort(p.lastEntryDate)}` : "No entries"}
-              </span>
-            )}
-          </div>
-
-          <div
-            className={clsx(
-              "amt num text-right flex-none",
-              balance > 0 && "pos text-[var(--success-text)] font-bold text-[var(--text-sm)]",
-              balance < 0 && "neg text-[var(--danger-text)] font-bold text-[var(--text-sm)]",
-              isSettled && "muted text-[var(--ink-3)] text-[var(--text-xs)] font-medium"
-            )}
+          <span className="pav flex-none" aria-hidden="true">
+            {initial}
+          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectPerson(p.id);
+            }}
+            aria-pressed={isSelected}
+            className="flex-1 min-w-0 flex items-center gap-3.5 text-left cursor-pointer"
           >
-            {isSettled ? (
-              "settled"
-            ) : (
-              <>
-                <span className="taka">৳</span>
-                {new Intl.NumberFormat("en-IN").format(Math.abs(balance))}
-                <small className="block text-[11px] font-medium text-[var(--ink-3)]">
-                  {balance > 0 ? "owes you" : "you owe"}
-                </small>
-              </>
-            )}
-          </div>
+            <span className="t flex-1 min-w-0 block">
+              <b className="block font-semibold text-[var(--text-sm)] text-[var(--ink)] truncate">
+                {p.name}
+              </b>
+              {!isSettled && p.recent && p.recent.length > 0 ? (
+                <span className="bk flex items-center gap-1 mt-0.5 flex-wrap">
+                  {p.entriesCount && p.entriesCount > p.recent.length && (
+                    <i className="text-[var(--text-2xs)] text-[var(--ink-3)] not-italic">…</i>
+                  )}
+                  {p.recent.map((r, idx) => {
+                    const isPos = r.signed > 0;
+                    return (
+                      <i
+                        key={idx}
+                        className={clsx(
+                          isPos ? "p text-[var(--success-text)] font-semibold" : "m text-[var(--danger-text)] font-semibold",
+                          "not-italic text-[var(--text-2xs)]"
+                        )}
+                      >
+                        {isPos ? "+" : "−"}
+                        {new Intl.NumberFormat("en-IN").format(Math.abs(r.signed))}
+                      </i>
+                    );
+                  })}
+                  {p.lastNote && (
+                    <em className="text-[var(--text-2xs)] text-[var(--ink-3)] not-italic">
+                      · {p.lastNote}
+                    </em>
+                  )}
+                </span>
+              ) : (
+                <span className="text-[var(--text-xs)] text-[var(--ink-3)] block truncate">
+                  {p.lastEntryDate ? `Last entry ${formatDayShort(p.lastEntryDate)}` : "No entries"}
+                </span>
+              )}
+            </span>
+
+            <span
+              className={clsx(
+                "amt num text-right flex-none block",
+                balance > 0 && "pos text-[var(--success-text)] font-bold text-[var(--text-sm)]",
+                balance < 0 && "neg text-[var(--danger-text)] font-bold text-[var(--text-sm)]",
+                isSettled && "muted text-[var(--ink-3)] text-[var(--text-xs)] font-medium"
+              )}
+            >
+              {isSettled ? (
+                "settled"
+              ) : (
+                <>
+                  <span className="taka">৳</span>
+                  {new Intl.NumberFormat("en-IN").format(Math.abs(balance))}
+                  <small className="block text-[11px] font-medium text-[var(--ink-3)]">
+                    {balance > 0 ? "owes you" : "you owe"}
+                  </small>
+                </>
+              )}
+            </span>
+          </button>
 
           <button
             type="button"
