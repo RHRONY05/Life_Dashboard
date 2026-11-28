@@ -33,7 +33,8 @@ export function sanitiseArgs(args: unknown): unknown {
       return val.map(clean);
     }
 
-    if (typeof val === "object") {
+    // typeof null is "object": a null argument (e.g. { amount: null }, { note: null }) stays null
+    if (typeof val === "object" && val !== null) {
       const out: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
         if (SENSITIVE_KEY_REGEX.test(k)) {
@@ -232,6 +233,130 @@ export function summarise(
     case "update_note":
       text = `update_note "${args.note || ""}"${args.title ? " (renamed)" : ""}`;
       break;
+
+    // ── V13 write tools ──
+    case "move_unfinished":
+      text = `move_unfinished ${typeof result?.moved === "number" ? result.moved : 0} tasks → today`;
+      break;
+
+    case "reorder_task": {
+      const title =
+        (result?.title as string) ||
+        (typeof args.taskId === "string" ? args.taskId.slice(0, 8) : "");
+      text = `reorder_task "${title}" ${args.direction || ""}`;
+      break;
+    }
+
+    case "rename_list":
+      text = `rename_list "${args.list || ""}" → ${args.name || ""}`;
+      break;
+
+    case "reorder_list":
+      text = `reorder_list "${(result?.name as string) || args.list || ""}" ${args.direction || ""}`;
+      break;
+
+    case "add_tasks":
+    case "add_expenses": {
+      const noun = tool === "add_tasks" ? "tasks" : "expenses";
+      const input = tool === "add_tasks" ? args.tasks : args.expenses;
+      const created = Array.isArray(result?.created)
+        ? result.created.length
+        : Array.isArray(input)
+        ? input.length
+        : 0;
+      const failed = Array.isArray(result?.failed) ? result.failed.length : 0;
+      text = `${tool} ${created} ${noun}${failed > 0 ? ` (${failed} failed)` : ""}`;
+      break;
+    }
+
+    case "update_tracker": {
+      const name =
+        (result?.name as string) ||
+        (args.name as string) ||
+        (typeof args.trackerId === "string" ? args.trackerId.slice(0, 8) : "");
+      const archived =
+        args.archived === true ? " (archived)" : args.archived === false ? " (unarchived)" : "";
+      text = `update_tracker "${name}"${archived}`;
+      break;
+    }
+
+    case "update_tracker_item": {
+      const title =
+        (result?.title as string) ||
+        (args.title as string) ||
+        (typeof args.itemId === "string" ? args.itemId.slice(0, 8) : "");
+      text = `update_tracker_item "${title}"`;
+      break;
+    }
+
+    case "update_money_entry":
+    case "settle_person": {
+      const person = result?.person as { name?: string } | undefined;
+      const entry = result?.entry as { amount?: number } | undefined;
+      const who =
+        person?.name ||
+        (args.personName as string) ||
+        (typeof args.entryId === "string" ? args.entryId.slice(0, 8) : "");
+      const amount = entry?.amount ?? args.amount;
+      text = `${tool} ${who}${amount !== undefined ? ` ৳${amount}` : ""}`;
+      break;
+    }
+
+    case "rename_person":
+      text = `rename_person ${args.personName || ""} → ${args.newName || ""}`;
+      break;
+
+    case "import_ious":
+      if (result && Array.isArray(result.lines)) {
+        text = `import_ious preview (${result.lines.length} lines)`;
+      } else if (result && typeof result.entries === "number") {
+        text = `import_ious ${result.people ?? 0} people, ${result.entries} entries`;
+      } else {
+        text = args.dryRun ? "import_ious preview" : "import_ious";
+      }
+      break;
+
+    case "update_expense": {
+      const expense = result?.expense as { amount?: number; category?: string } | undefined;
+      const amount = expense?.amount ?? args.amount;
+      const category = expense?.category ?? args.category;
+      const what =
+        amount !== undefined || category
+          ? `${amount !== undefined ? ` ৳${amount}` : ""}${category ? ` ${category}` : ""}`
+          : typeof args.expenseId === "string"
+          ? ` ${args.expenseId.slice(0, 8)}`
+          : "";
+      text = `update_expense${what}`;
+      break;
+    }
+
+    case "set_budget":
+      text = typeof args.amount === "number" ? `set_budget ৳${args.amount}` : "set_budget cleared";
+      break;
+
+    case "update_payment_todo":
+    case "undo_payment_paid": {
+      const title =
+        ((result?.todo as { title?: string })?.title ||
+          (result?.title as string)) ||
+        (args.title as string) ||
+        (typeof args.todoId === "string" ? args.todoId.slice(0, 8) : "");
+      text = `${tool} "${title}"`;
+      break;
+    }
+
+    case "add_link":
+      text = `add_link "${args.title || ""}"`;
+      break;
+
+    case "update_link": {
+      const title =
+        (result?.title as string) ||
+        (args.title as string) ||
+        (typeof args.linkId === "string" ? args.linkId.slice(0, 8) : "");
+      text = `update_link "${title}"`;
+      break;
+    }
 
     default: {
       // Read tools and generic tools

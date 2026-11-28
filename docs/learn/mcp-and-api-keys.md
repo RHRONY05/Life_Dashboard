@@ -46,7 +46,7 @@ flowchart TD
 
     subgraph AuthLayer["Authentication & Authorization"]
         SupabaseAuth["Supabase Auth Cookie (JWT)\nrequireOwner(ctx)\nUser ID = Owner"]
-        MCPAuth["Bearer ld_... (SHA-256 lookup)\nrequireAgent(req)\nRate Limit: 30/min, 1000/day\nScope Filter: registerToolsForAgent()"]
+        MCPAuth["Bearer ld_... (SHA-256 lookup)\nrequireAgent(req)\nRate Limit: 120/min, 3000/day\nScope Filter: registerToolsForAgent()"]
     end
 
     subgraph ServiceLayer["Shared Core Services (src/lib/services/)"]
@@ -96,7 +96,7 @@ flowchart TD
    │  Incoming: "Authorization: Bearer ld_..."
    │  Hash incoming secret with SHA-256
    │  Lookup: SELECT * FROM api_keys WHERE key_hash = hash AND revoked_at IS NULL
-   │  Verify rolling rate limits (30/min, 1000/day)
+   │  Verify rolling rate limits (120/min, 3000/day)
    │  Execute tool within scoped Ctx
    │  Write immutable audit row in agent_audit
 ```
@@ -165,11 +165,11 @@ export async function runTool<TIn, TOut>(
 ) {
   const start = Date.now();
   
-  // 1. Check rolling rate limits (30/min, 1000/day)
+  // 1. Check rolling rate limits (120/min, 3000/day)
   const isAllowed = await checkRateLimit(ctx);
   if (!isAllowed) {
     await recordAudit(ctx, toolName, "rate_limited", args, Date.now() - start);
-    return { isError: true, content: [{ type: "text", text: "rate_limited: maximum 30 calls per minute" }] };
+    return { isError: true, content: [{ type: "text", text: "rate_limited: try again in N seconds" }] };
   }
 
   // 2. Validate input schema with Zod
@@ -265,7 +265,7 @@ export async function POST(req: NextRequest) {
   ```
 
 ### 3. Exclude `rate_limited` Calls from Rate Limit Counts
-- When an agent exceeds 30 calls/minute, do **not** count the resulting `rate_limited` audit logs toward the 30-call limit.
+- When an agent exceeds 120 calls/minute, do **not** count the resulting `rate_limited` audit logs toward the 120-call limit. And count the 24 h window with a count query (`{ count: "exact", head: true }`): a plain select stops at 1000 rows, so a 3000/day limit would never trigger.
 - If you count `rate_limited` rows, an agent in an aggressive retry loop will perpetually lock itself out forever.
 
 ### 4. Tool Descriptions Are Strict Prompts

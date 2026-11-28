@@ -25,7 +25,9 @@ const AGENT_PRESETS: Record<string, Scope[]> = {
     "money:read",
     "money:write",
     "renewals:read",
+    "renewals:write",
     "links:read",
+    "links:write",
     "notes:read",
     "notes:write",
     "activity:read",
@@ -104,12 +106,20 @@ export function KeyDialog({ open, onClose, onCreated }: KeyDialogProps) {
     }
   }
 
+  // Write includes read (assertScope), so a key is never created write-only from here:
+  // checking Write also checks that row's Read, and unchecking Read also unchecks Write.
   function toggleScope(scope: Scope) {
-    setScopes((prev) =>
-      prev.includes(scope)
-        ? prev.filter((s) => s !== scope)
-        : [...prev, scope]
-    );
+    setScopes((prev) => {
+      const [family, level] = scope.split(":");
+      const read = `${family}:read` as Scope;
+      const write = `${family}:write` as Scope;
+      if (prev.includes(scope)) {
+        return prev.filter((s) => s !== scope && !(level === "read" && s === write));
+      }
+      const next = [...prev, scope];
+      if (level === "write" && !next.includes(read)) next.push(read);
+      return next;
+    });
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -415,7 +425,18 @@ export function KeyDialog({ open, onClose, onCreated }: KeyDialogProps) {
                       {scopes.includes("links:read") && <Check className="w-3.5 h-3.5" />}
                     </button>
                   </div>
-                  <div className="c text-ink-3">—</div>
+                  <div className="c">
+                    <button
+                      type="button"
+                      onClick={() => toggleScope("links:write")}
+                      role="checkbox"
+                      aria-checked={scopes.includes("links:write")}
+                      aria-label="Quick links write scope"
+                      className={`check ${scopes.includes("links:write") ? "on" : ""}`}
+                    >
+                      {scopes.includes("links:write") && <Check className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
 
                   {/* Activity log */}
                   <div>Activity log</div>

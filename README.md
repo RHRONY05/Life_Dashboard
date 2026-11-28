@@ -124,7 +124,7 @@ Where my AI agents connect to pair-program and run daily routines.
 - **38 single-purpose MCP tools** covering tasks, trackers, money, renewals, notes, and quick links.
 - **Scoped API keys:** hashed with SHA-256, shown once, revocable any time. New keys default to read-only.
 - **Activity log:** every agent call (tool, summary, result, latency) is permanently logged in Settings.
-- **Rate limits:** **30 calls/min** and **1,000/day** per key.
+- **Rate limits:** **120 calls/min** and **3,000/day** per key.
 - **Agent Guides:** See **[docs/agents.md](docs/agents.md)** for connection snippets for Google Antigravity, Claude Code, and Muse.
 
 ---

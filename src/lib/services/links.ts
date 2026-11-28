@@ -53,6 +53,8 @@ export async function createLink(
   ctx: Ctx,
   input: CreateLinkInput
 ): Promise<LinkDto> {
+  assertScope(ctx, "links:write");
+
   // Check count
   const { count, error: countErr } = await ctx.db
     .from("links")
@@ -104,6 +106,8 @@ export async function updateLink(
   id: string,
   input: UpdateLinkInput
 ): Promise<LinkDto> {
+  assertScope(ctx, "links:write");
+
   const updates: {
     title?: string;
     url?: string;

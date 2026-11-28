@@ -187,6 +187,7 @@ If the change leaves a non-`free` cycle without a `renewsOn` (or sets an impossi
 ### `GET /api/links` → `{ links: Link[] }` (by position)
 ### `POST /api/links` input `{ title (1–40), url (http/https), icon? }` → `Link` (201). 13th link → 409 `limit_reached`.
 ### `PATCH /api/links/[id]` input `{ title?, url?, icon? }` → `Link`. `DELETE` → 204.
+The same `createLink` / `updateLink` services back the agent tools `add_link` / `update_link` (05), which need the `links:write` scope; the owner needs no scope. The other V13 agent tools reuse the services of `POST /api/tasks/move-unfinished`, `PATCH /api/tasks/[id]` (`reorder`), `PATCH /api/lists/[id]`, `PATCH /api/trackers/[id]`, `PATCH /api/tracker-items/[id]`, `PATCH /api/money/entries/[id]`, `POST /api/money/people/[id]/settle`, `PATCH /api/money/people/[id]`, `POST /api/money/import`, `PATCH /api/spending/[id]`, `PUT /api/settings/budget`, `PATCH /api/payment-todos/[id]` and `POST /api/payment-todos/[id]/unpaid` unchanged.
 
 ## Agents (owner side; the agent side is in 05)
 ### `GET /api/keys`

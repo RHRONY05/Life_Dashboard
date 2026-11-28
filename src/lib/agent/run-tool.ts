@@ -1,22 +1,142 @@
 // Step 3 in the MCP Request Flow: Run individual tools safely.
-// Enforces rolling rate limits (30/min, 1000/day), parses inputs via Zod, verifies scopes,
+// Enforces rolling rate limits (120/min, 3000/day), parses inputs via Zod, verifies scopes,
 // calls backend service functions, translates error states into agent-actionable texts,
 // and records an audit row for every tool call.
 
 import { Ctx, ScopeError } from "@/lib/ctx";
 import { Scope } from "@/lib/schemas";
-import { rateLimit } from "@/lib/domain/keys";
+import { rateLimit, RATE_LIMIT_PER_DAY, RATE_LIMIT_PER_MINUTE, RateWindow } from "@/lib/domain/keys";
 import { summarise } from "@/lib/domain/audit";
 import { recordAudit } from "@/lib/services/audit";
 import { ConflictError, InvalidInputError, NotFoundError } from "@/lib/errors";
 import { PastDateError } from "@/lib/domain/dates";
-import { ZodType } from "zod";
+import { ZodError, ZodType } from "zod";
 
 export interface ToolExecutionResult {
   [key: string]: unknown;
   content: Array<{ type: "text"; text: string }>;
   structuredContent?: Record<string, unknown>;
   isError?: boolean;
+}
+
+/**
+ * Reads what rateLimit() needs for one key from agent_audit (rate_limited rows excluded), in at
+ * most three small queries. The 24 h window is a COUNT (head request), because a plain select is
+ * capped at 1000 rows by PostgREST and would silently never reach the 3000/day limit.
+ */
+async function readRateWindow(ctx: Ctx, keyId: string, now: Date): Promise<RateWindow> {
+  const since60s = new Date(now.getTime() - 60 * 1000).toISOString();
+  const since24h = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+
+  const [recentRes, dayRes] = await Promise.all([
+    ctx.db
+      .from("agent_audit")
+      .select("created_at")
+      .eq("key_id", keyId)
+      .neq("result", "rate_limited")
+      .gte("created_at", since60s)
+      .order("created_at", { ascending: false })
+      .limit(RATE_LIMIT_PER_MINUTE),
+    ctx.db
+      .from("agent_audit")
+      .select("id", { count: "exact", head: true })
+      .eq("key_id", keyId)
+      .neq("result", "rate_limited")
+      .gte("created_at", since24h),
+  ]);
+
+  const recent = (recentRes.data || []).map((r) => new Date(r.created_at));
+  const dayCount = dayRes.count ?? 0;
+
+  // Only at the daily limit: the 3000th newest counted row decides when a call is free again.
+  let dayEdge: Date | null = null;
+  if (dayCount >= RATE_LIMIT_PER_DAY) {
+    const { data: edgeRows } = await ctx.db
+      .from("agent_audit")
+      .select("created_at")
+      .eq("key_id", keyId)
+      .neq("result", "rate_limited")
+      .gte("created_at", since24h)
+      .order("created_at", { ascending: false })
+      .range(RATE_LIMIT_PER_DAY - 1, RATE_LIMIT_PER_DAY - 1);
+    dayEdge = edgeRows?.[0] ? new Date(edgeRows[0].created_at) : null;
+  }
+
+  return { recent, dayCount, dayEdge };
+}
+
+/** `invalid_input: <path>: <first issue>`, the text for any Zod failure (05 §5). */
+export function invalidInputText(error: ZodError): string {
+  const firstIssue = error.issues[0];
+  const field = firstIssue?.path?.length ? `${firstIssue.path.join(".")}: ` : "";
+  return `invalid_input: ${field}${firstIssue?.message || "Invalid input"}`;
+}
+
+/**
+ * Maps an error thrown by a service (or a tool handler) to the one-line tool text of 05 §5 and
+ * the audit result. Also used by the batch tools to report each failed item.
+ */
+export function toolErrorText(
+  toolName: string,
+  error: unknown
+): { text: string; auditResult: "denied" | "error" } {
+  if (error instanceof ScopeError) {
+    return { text: `missing_scope: ${error.message}`, auditResult: "denied" };
+  }
+  if (error instanceof NotFoundError) {
+    return { text: `not_found: ${error.message}`, auditResult: "error" };
+  }
+  if (
+    error instanceof InvalidInputError &&
+    (error.details as { reason?: string } | undefined)?.reason === "past_date"
+  ) {
+    return { text: "past_date: use today or later", auditResult: "error" };
+  }
+  if (error instanceof InvalidInputError) {
+    return { text: `invalid_input: ${error.message}`, auditResult: "error" };
+  }
+  if (error instanceof ConflictError) {
+    return { text: `conflict: ${error.reason || error.message}`, auditResult: "error" };
+  }
+  if (error instanceof PastDateError) {
+    return { text: "past_date: use today or later", auditResult: "error" };
+  }
+  if (error instanceof Error) {
+    const msg = error.message;
+    if (msg.includes("past_date") || msg.toLowerCase().includes("in the past")) {
+      return { text: "past_date: use today or later", auditResult: "error" };
+    }
+    if (msg.startsWith("not_found:") || msg.startsWith("conflict:")) {
+      return { text: msg, auditResult: "error" };
+    }
+  }
+  console.error(`[MCP Tool Error] ${toolName}:`, error);
+  return { text: "server_error", auditResult: "error" };
+}
+
+/**
+ * The audit row must never change a tool's outcome: a successful write stays a success and an
+ * error keeps its own text, even if building or inserting the audit row fails. Failures are
+ * logged on the server only.
+ */
+async function safeRecordAudit(
+  db: Ctx["db"],
+  params: Parameters<typeof recordAudit>[1]
+): Promise<void> {
+  try {
+    await recordAudit(db, params);
+  } catch (err) {
+    console.error(`[MCP Audit Error] ${params.tool}:`, err);
+  }
+}
+
+function safeSummarise(...args: Parameters<typeof summarise>): string {
+  try {
+    return summarise(...args);
+  } catch (err) {
+    console.error(`[MCP Audit Error] summary for ${args[0]}:`, err);
+    return args[0];
+  }
 }
 
 /**
@@ -40,25 +160,17 @@ export async function runTool<TInput, TOutput>(
   const keyId = actor?.keyId ?? null;
   const keyName = actor?.name ?? "unknown";
 
-  // 1. Rate limiting check (per key: 30 / 60s, 1000 / 24h; excludes rate_limited rows)
+  // 1. Rate limiting check (per key: 120 / 60s, 3000 / 24h; excludes rate_limited rows)
   if (keyId) {
-    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    const { data: auditRows } = await ctx.db
-      .from("agent_audit")
-      .select("created_at")
-      .eq("key_id", keyId)
-      .neq("result", "rate_limited")
-      .gte("created_at", since24h);
-
-    const timestamps = (auditRows || []).map((r) => new Date(r.created_at));
-    const rl = rateLimit(timestamps, new Date());
+    const now = new Date();
+    const rl = rateLimit(await readRateWindow(ctx, keyId, now), now);
 
     if (!rl.ok) {
       const errText = `rate_limited: try again in ${rl.retryAfterS} seconds`;
       const durationMs = Date.now() - start;
-      const summary = summarise(toolName, (rawArgs as Record<string, unknown>) || {}, null, errText);
+      const summary = safeSummarise(toolName, (rawArgs as Record<string, unknown>) || {}, null, errText);
 
-      await recordAudit(ctx.db, {
+      await safeRecordAudit(ctx.db, {
         userId: ctx.userId,
         keyId,
         keyName,
@@ -82,13 +194,11 @@ export async function runTool<TInput, TOutput>(
   if (schema) {
     const parseRes = schema.safeParse(rawArgs ?? {});
     if (!parseRes.success) {
-      const firstIssue = parseRes.error.issues[0];
-      const field = firstIssue?.path?.length ? `${firstIssue.path.join(".")}: ` : "";
-      const errText = `invalid_input: ${field}${firstIssue?.message || "Invalid input"}`;
+      const errText = invalidInputText(parseRes.error);
       const durationMs = Date.now() - start;
-      const summary = summarise(toolName, (rawArgs as Record<string, unknown>) || {}, null, errText);
+      const summary = safeSummarise(toolName, (rawArgs as Record<string, unknown>) || {}, null, errText);
 
-      await recordAudit(ctx.db, {
+      await safeRecordAudit(ctx.db, {
         userId: ctx.userId,
         keyId,
         keyName,
@@ -112,9 +222,9 @@ export async function runTool<TInput, TOutput>(
   if (requiredScope && (!actor || !actor.scopes.includes(requiredScope))) {
     const errText = `missing_scope: ${requiredScope}`;
     const durationMs = Date.now() - start;
-    const summary = summarise(toolName, (rawArgs as Record<string, unknown>) || {}, null, errText);
+    const summary = safeSummarise(toolName, (rawArgs as Record<string, unknown>) || {}, null, errText);
 
-    await recordAudit(ctx.db, {
+    await safeRecordAudit(ctx.db, {
       userId: ctx.userId,
       keyId,
       keyName,
@@ -136,13 +246,13 @@ export async function runTool<TInput, TOutput>(
   try {
     const output = await handler(parsedArgs, ctx);
     const durationMs = Date.now() - start;
-    const summary = summarise(
+    const summary = safeSummarise(
       toolName,
       (rawArgs as Record<string, unknown>) || {},
       (output as Record<string, unknown>) || {}
     );
 
-    await recordAudit(ctx.db, {
+    await safeRecordAudit(ctx.db, {
       userId: ctx.userId,
       keyId,
       keyName,
@@ -164,43 +274,11 @@ export async function runTool<TInput, TOutput>(
     };
   } catch (error: unknown) {
     const durationMs = Date.now() - start;
-    let auditResult: "denied" | "error" = "error";
-    let errText = "server_error";
+    const { text: errText, auditResult } = toolErrorText(toolName, error);
 
-    if (error instanceof ScopeError) {
-      auditResult = "denied";
-      errText = `missing_scope: ${error.message}`;
-    } else if (error instanceof NotFoundError) {
-      errText = `not_found: ${error.message}`;
-    } else if (
-      error instanceof InvalidInputError &&
-      (error.details as { reason?: string } | undefined)?.reason === "past_date"
-    ) {
-      errText = "past_date: use today or later";
-    } else if (error instanceof InvalidInputError) {
-      errText = `invalid_input: ${error.message}`;
-    } else if (error instanceof ConflictError) {
-      errText = `conflict: ${error.reason || error.message}`;
-    } else if (error instanceof PastDateError) {
-      errText = "past_date: use today or later";
-    } else if (error instanceof Error) {
-      const msg = error.message;
-      if (msg.includes("past_date") || msg.toLowerCase().includes("in the past")) {
-        errText = "past_date: use today or later";
-      } else if (msg.startsWith("not_found:") || msg.startsWith("conflict:")) {
-        errText = msg;
-      } else {
-        console.error(`[MCP Tool Error] ${toolName}:`, error);
-        errText = "server_error";
-      }
-    } else {
-      console.error(`[MCP Tool Error] ${toolName}:`, error);
-      errText = "server_error";
-    }
+    const summary = safeSummarise(toolName, (rawArgs as Record<string, unknown>) || {}, null, errText);
 
-    const summary = summarise(toolName, (rawArgs as Record<string, unknown>) || {}, null, errText);
-
-    await recordAudit(ctx.db, {
+    await safeRecordAudit(ctx.db, {
       userId: ctx.userId,
       keyId,
       keyName,

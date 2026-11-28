@@ -5,7 +5,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { Ctx } from "@/lib/ctx";
-import { runTool } from "@/lib/agent/run-tool";
+import { runTool, toolErrorText, invalidInputText } from "@/lib/agent/run-tool";
 import { permissiveInput } from "@/lib/agent/permissive-shape";
 import {
   DayRefSchema,
@@ -22,6 +22,18 @@ import {
   AgentAppendToNoteSchema,
   AgentReplaceNoteSectionSchema,
   AgentUpdateNoteSchema,
+  CreateListSchema,
+  UpdateTrackerSchema,
+  UpdateTrackerItemSchema,
+  UpdateEntrySchema,
+  UpdatePersonSchema,
+  ImportIousSchema,
+  CreateExpenseSchema,
+  UpdateExpenseSchema,
+  SetBudgetSchema,
+  UpdatePaymentTodoSchema,
+  CreateLinkSchema,
+  UpdateLinkSchema,
   Scope,
 } from "@/lib/schemas";
 import { todayIn } from "@/lib/domain/dates";
@@ -34,12 +46,14 @@ import {
   listTasks,
   createTask,
   updateTask,
+  moveUnfinished,
 } from "@/lib/services/tasks";
-import { getLists, createList } from "@/lib/services/lists";
+import { getLists, createList, updateList } from "@/lib/services/lists";
 import {
   listTrackers,
   getTracker,
   createTracker,
+  updateTracker,
   addTrackerItems,
   updateTrackerItem,
   scheduleTrackerItem,
@@ -49,17 +63,25 @@ import {
   getPersonEntries,
   getPersonReminderWithPerson,
   createEntry as createMoneyEntry,
+  updateEntry,
+  settlePerson,
+  renamePerson,
+  importIous,
 } from "@/lib/services/money";
 import {
   getSpendingSummary,
   createExpense,
   listMonthExpenses,
+  updateExpense,
+  setBudget,
 } from "@/lib/services/spending";
 import { listActivity } from "@/lib/services/audit";
 import {
   listPaymentTodos,
   createPaymentTodo,
   markPaymentPaid,
+  updatePaymentTodo,
+  undoPaymentPaid,
 } from "@/lib/services/payment-todos";
 import {
   listRenewals,
@@ -68,7 +90,7 @@ import {
   markRenewed,
   markEnded,
 } from "@/lib/services/renewals";
-import { listLinks } from "@/lib/services/links";
+import { listLinks, createLink, updateLink } from "@/lib/services/links";
 import {
   listNotesTree,
   getNoteForAgent,
@@ -94,6 +116,74 @@ async function resolvePersonId(ctx: Ctx, nameOrId: string): Promise<string> {
     throw new NotFoundError(`No person found named '${nameOrId}'`);
   }
   return person.id;
+}
+
+// Finds one of Rony's lists by id or by exact (case-insensitive) name; the name lookup never uses wildcards.
+async function resolveListId(ctx: Ctx, list: string): Promise<string> {
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(list);
+  let query = ctx.db.from("task_lists").select("id, name").eq("user_id", ctx.userId);
+  if (isUuid) {
+    query = query.eq("id", list);
+  } else {
+    query = query.ilike("name", escapeLike(list.trim()));
+  }
+  const { data: listRows, error } = await query.limit(20);
+  if (error) throw error;
+  const listRow = (isUuid ? listRows : exactNameMatches(listRows, "name", list))?.[0];
+  if (!listRow) {
+    throw new NotFoundError(`No list found matching '${list}'`);
+  }
+  return listRow.id;
+}
+
+// The input of add_task, and one item of add_tasks.
+const AddTaskInput = z.object({
+  title: z.string().trim().min(1).max(200),
+  note: z.string().max(1000).nullable().optional(),
+  day: DayRefSchema.optional(),
+});
+
+// Update tools must change something: at least one field besides the id.
+const NO_CHANGE = "Give at least one field to change";
+function hasChange(idKey: string) {
+  return (data: Record<string, unknown>) =>
+    Object.entries(data).some(([k, v]) => k !== idKey && v !== undefined);
+}
+
+const MAX_BATCH = 20;
+
+type BatchFailure = { index: number; error: string };
+
+/**
+ * Batch tools (add_tasks, add_expenses): every item is validated first with the strict item
+ * schema, then the valid ones are created in order through the same service as the single tool.
+ * A bad item never hides the others: it goes to `failed` with its index and the tool error text.
+ * The whole call is one tools/call, so it counts once for the rate limit and writes one audit row.
+ */
+async function runBatch<TItem, TCreated>(
+  toolName: string,
+  items: unknown[],
+  itemSchema: z.ZodType<TItem>,
+  create: (item: TItem) => Promise<TCreated>
+): Promise<{ created: { index: number; value: TCreated }[]; failed: BatchFailure[] }> {
+  const failed: BatchFailure[] = [];
+  const valid: { index: number; item: TItem }[] = [];
+  items.forEach((raw, index) => {
+    const parsed = itemSchema.safeParse(raw ?? {});
+    if (parsed.success) valid.push({ index, item: parsed.data });
+    else failed.push({ index, error: invalidInputText(parsed.error) });
+  });
+
+  const created: { index: number; value: TCreated }[] = [];
+  for (const { index, item } of valid) {
+    try {
+      created.push({ index, value: await create(item) });
+    } catch (err) {
+      failed.push({ index, error: toolErrorText(toolName, err).text });
+    }
+  }
+  failed.sort((a, b) => a.index - b.index);
+  return { created, failed };
 }
 
 export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
@@ -161,11 +251,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
 
   // 4. add_task (tasks:write)
   if (hasScope("tasks:write")) {
-    const schema = z.object({
-      title: z.string().trim().min(1).max(200),
-      note: z.string().max(1000).nullable().optional(),
-      day: DayRefSchema.optional(),
-    });
+    const schema = AddTaskInput;
     server.registerTool(
       "add_task",
       {
@@ -321,23 +407,10 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
       },
       async (args) => {
         return runTool(ctx, "add_list_item", "tasks:write", schema, args, async (a) => {
-          const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(a.list);
-          let query = ctx.db.from("task_lists").select("id, name").eq("user_id", ctx.userId);
-          if (isUuid) {
-            query = query.eq("id", a.list);
-          } else {
-            query = query.ilike("name", escapeLike(a.list.trim()));
-          }
-          const { data: listRows, error } = await query.limit(20);
-          if (error) throw error;
-          const listRow = (isUuid ? listRows : exactNameMatches(listRows, "name", a.list))?.[0];
-          if (!listRow) {
-            throw new NotFoundError(`No list found matching '${a.list}'`);
-          }
           return createTask(ctx, {
             title: a.title,
             note: a.note ?? null,
-            listId: listRow.id,
+            listId: await resolveListId(ctx, a.list),
           });
         });
       }
@@ -359,21 +432,8 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
       },
       async (args) => {
         return runTool(ctx, "move_to_list", "tasks:write", schema, args, async (a) => {
-          const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(a.list);
-          let query = ctx.db.from("task_lists").select("id, name").eq("user_id", ctx.userId);
-          if (isUuid) {
-            query = query.eq("id", a.list);
-          } else {
-            query = query.ilike("name", escapeLike(a.list.trim()));
-          }
-          const { data: listRows, error } = await query.limit(20);
-          if (error) throw error;
-          const listRow = (isUuid ? listRows : exactNameMatches(listRows, "name", a.list))?.[0];
-          if (!listRow) {
-            throw new NotFoundError(`No list found matching '${a.list}'`);
-          }
           return updateTask(ctx, a.taskId, {
-            moveTo: { listId: listRow.id },
+            moveTo: { listId: await resolveListId(ctx, a.list) },
           });
         });
       }
@@ -1010,6 +1070,394 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
       async (args) => {
         return runTool(ctx, "update_note", "notes:write", AgentUpdateNoteSchema, args, async (a) => {
           return updateNoteForAgent(ctx, a);
+        });
+      }
+    );
+  }
+
+  // ───────────── V13: everything Rony can do in the app, except delete ─────────────
+  // Each tool = strict Zod schema (shared with the owner route where one exists) → the same
+  // service function the owner route calls → result.
+
+  // 39. move_unfinished (tasks:write) — POST /api/tasks/move-unfinished
+  if (hasScope("tasks:write")) {
+    const schema = z.object({});
+    server.registerTool(
+      "move_unfinished",
+      {
+        description:
+          "Moves every unfinished task from yesterday and older days to today, like the 'Move unfinished to today' button. Returns how many moved.",
+        inputSchema: permissiveInput("move_unfinished", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "move_unfinished", "tasks:write", schema, args, async () => {
+          return moveUnfinished(ctx, { from: "yesterday_and_older", to: "today" });
+        });
+      }
+    );
+  }
+
+  // 40. reorder_task (tasks:write) — PATCH /api/tasks/[id] { reorder }
+  if (hasScope("tasks:write")) {
+    const schema = z.object({
+      taskId: z.string().uuid(),
+      direction: z.enum(["up", "down"]),
+    });
+    server.registerTool(
+      "reorder_task",
+      {
+        description:
+          "Moves a task one place up or down within its day or list (open and done tasks are ordered separately; at the top or bottom nothing changes). Task ids come from get_board, list_tasks or get_lists.",
+        inputSchema: permissiveInput("reorder_task", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "reorder_task", "tasks:write", schema, args, async (a) => {
+          return updateTask(ctx, a.taskId, { reorder: a.direction });
+        });
+      }
+    );
+  }
+
+  // 41. rename_list (tasks:write) — PATCH /api/lists/[id] { name }
+  if (hasScope("tasks:write")) {
+    const schema = z.object({
+      list: z.string().min(1),
+      name: CreateListSchema.shape.name,
+    });
+    server.registerTool(
+      "rename_list",
+      {
+        description:
+          "Renames one of Rony's lists, found by name (case-insensitive) or id. List names are unique.",
+        inputSchema: permissiveInput("rename_list", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "rename_list", "tasks:write", schema, args, async (a) => {
+          return updateList(ctx, await resolveListId(ctx, a.list), { name: a.name });
+        });
+      }
+    );
+  }
+
+  // 42. reorder_list (tasks:write) — PATCH /api/lists/[id] { reorder }
+  if (hasScope("tasks:write")) {
+    const schema = z.object({
+      list: z.string().min(1),
+      direction: z.enum(["up", "down"]),
+    });
+    server.registerTool(
+      "reorder_list",
+      {
+        description:
+          "Moves one of Rony's lists one place up or down, found by name (case-insensitive) or id.",
+        inputSchema: permissiveInput("reorder_list", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "reorder_list", "tasks:write", schema, args, async (a) => {
+          return updateList(ctx, await resolveListId(ctx, a.list), { reorder: a.direction });
+        });
+      }
+    );
+  }
+
+  // 43. add_tasks (tasks:write) — batch of add_task
+  if (hasScope("tasks:write")) {
+    // Advertised in tools/list: the strict item shape. Parsed by runTool: any items (1–20),
+    // each one then validated on its own so a bad item is reported, not fatal.
+    const advertised = z.object({ tasks: z.array(AddTaskInput).min(1).max(MAX_BATCH) });
+    const schema = z.object({ tasks: z.array(z.unknown()).min(1).max(MAX_BATCH) });
+    server.registerTool(
+      "add_tasks",
+      {
+        description:
+          "Adds up to 20 tasks in one call, each to a day (default today), same fields as add_task. Every item is checked first; the valid ones are created in order and each bad one is listed in failed with its index and error, so resend only those.",
+        inputSchema: permissiveInput("add_tasks", advertised),
+      },
+      async (args) => {
+        return runTool(ctx, "add_tasks", "tasks:write", schema, args, async (a) => {
+          const { created, failed } = await runBatch("add_tasks", a.tasks, AddTaskInput, (t) =>
+            createTask(ctx, { title: t.title, note: t.note ?? null, dueOn: t.day ?? "today" })
+          );
+          return { created: created.map(({ index, value }) => ({ index, task: value })), failed };
+        });
+      }
+    );
+  }
+
+  // 44. update_tracker (trackers:write) — PATCH /api/trackers/[id]
+  if (hasScope("trackers:write")) {
+    const schema = UpdateTrackerSchema.extend({ trackerId: z.string().uuid() }).refine(
+      hasChange("trackerId"),
+      { message: NO_CHANGE }
+    );
+    server.registerTool(
+      "update_tracker",
+      {
+        description:
+          "Renames a tracker, changes its description, or archives it (archived: true) or brings it back (archived: false). Tracker ids come from list_trackers (includeArchived: true shows archived ones).",
+        inputSchema: permissiveInput("update_tracker", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "update_tracker", "trackers:write", schema, args, async (a) => {
+          const { trackerId, ...fields } = a;
+          return updateTracker(ctx, trackerId, fields);
+        });
+      }
+    );
+  }
+
+  // 45. update_tracker_item (trackers:write) — PATCH /api/tracker-items/[id] (status: set_item_status)
+  if (hasScope("trackers:write")) {
+    const schema = UpdateTrackerItemSchema.omit({ status: true })
+      .extend({ itemId: z.string().uuid() })
+      .refine(hasChange("itemId"), { message: NO_CHANGE });
+    server.registerTool(
+      "update_tracker_item",
+      {
+        description:
+          "Changes a tracker item's title, url, note or groupName (null clears url, note or group). Use set_item_status to change its status. Item ids come from get_tracker.",
+        inputSchema: permissiveInput("update_tracker_item", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "update_tracker_item", "trackers:write", schema, args, async (a) => {
+          const { itemId, ...fields } = a;
+          return updateTrackerItem(ctx, itemId, fields);
+        });
+      }
+    );
+  }
+
+  // 46. update_money_entry (money:write) — PATCH /api/money/entries/[id]
+  if (hasScope("money:write")) {
+    const schema = UpdateEntrySchema.extend({ entryId: z.string().uuid() }).refine(
+      hasChange("entryId"),
+      { message: NO_CHANGE }
+    );
+    server.registerTool(
+      "update_money_entry",
+      {
+        description:
+          "Fixes one money entry: kind (lent, borrowed, received, paid), amount in whole taka, note, or occurredOn (YYYY-MM-DD, not in the future). Entry ids come from get_person_history. Returns the entry and the person with the new balance.",
+        inputSchema: permissiveInput("update_money_entry", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "update_money_entry", "money:write", schema, args, async (a) => {
+          const { entryId, ...fields } = a;
+          return updateEntry(ctx, entryId, fields);
+        });
+      }
+    );
+  }
+
+  // 47. settle_person (money:write) — POST /api/money/people/[id]/settle
+  if (hasScope("money:write")) {
+    const schema = z.object({
+      personName: z.string().trim().min(1).max(60),
+    });
+    server.registerTool(
+      "settle_person",
+      {
+        description:
+          "Settles up with a person (by name or id), like the Settle button: adds one entry that brings their balance to 0. Only do this after Rony says they are square. A balance that is already 0 gives conflict: already_settled.",
+        inputSchema: permissiveInput("settle_person", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "settle_person", "money:write", schema, args, async (a) => {
+          return settlePerson(ctx, await resolvePersonId(ctx, a.personName));
+        });
+      }
+    );
+  }
+
+  // 48. rename_person (money:write) — PATCH /api/money/people/[id]
+  if (hasScope("money:write")) {
+    const schema = z.object({
+      personName: z.string().trim().min(1).max(60),
+      newName: UpdatePersonSchema.shape.name,
+    });
+    server.registerTool(
+      "rename_person",
+      {
+        description:
+          "Renames a person in the money ledger, found by name (case-insensitive) or id. Names are unique (case-insensitive); their entries stay.",
+        inputSchema: permissiveInput("rename_person", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "rename_person", "money:write", schema, args, async (a) => {
+          return renamePerson(ctx, await resolvePersonId(ctx, a.personName), { name: a.newName });
+        });
+      }
+    );
+  }
+
+  // 49. import_ious (money:write) — POST /api/money/import (dryRun = the preview step)
+  if (hasScope("money:write")) {
+    const schema = z.object({
+      text: ImportIousSchema.shape.text.min(1, "text is required"),
+      dryRun: z.boolean().optional(),
+      directions: ImportIousSchema.shape.directions,
+    });
+    server.registerTool(
+      "import_ious",
+      {
+        description:
+          "Imports debts from pasted notes text, one person per line (e.g. 'Rafi dibe 500 + 200', 'Majharul pabe 454 tk'), with the same parser and rules as the app's Import dialog. Call with dryRun: true first: it returns the parsed lines (lineNo, name, direction, terms, balance, error, existing) and writes nothing. The real import skips lines with an error and people who already exist (existing is not null); a line without dibe/pabe counts as the person owing Rony unless directions maps its lineNo to i_owe. Amounts in whole taka. Returns { people, entries } created.",
+        inputSchema: permissiveInput("import_ious", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "import_ious", "money:write", schema, args, async (a) => {
+          return importIous(ctx, { text: a.text, commit: !a.dryRun, directions: a.directions });
+        });
+      }
+    );
+  }
+
+  // 50. update_expense (money:write) — PATCH /api/spending/[id]
+  if (hasScope("money:write")) {
+    const schema = UpdateExpenseSchema.extend({ expenseId: z.string().uuid() }).refine(
+      hasChange("expenseId"),
+      { message: NO_CHANGE }
+    );
+    server.registerTool(
+      "update_expense",
+      {
+        description:
+          "Changes an expense's amount (whole taka), category, note or spentOn (YYYY-MM-DD, not in the future). Expense ids come from list_expenses. Returns { expense, summary }.",
+        inputSchema: permissiveInput("update_expense", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "update_expense", "money:write", schema, args, async (a) => {
+          const { expenseId, ...fields } = a;
+          return updateExpense(ctx, expenseId, fields);
+        });
+      }
+    );
+  }
+
+  // 51. set_budget (money:write) — PUT /api/settings/budget
+  if (hasScope("money:write")) {
+    const schema = z.object({
+      amount: SetBudgetSchema.shape.monthlyBudget,
+    });
+    server.registerTool(
+      "set_budget",
+      {
+        description:
+          "Sets Rony's monthly spending budget in whole taka, or null to remove it. Only do this when Rony asks. Returns the same summary as get_spending.",
+        inputSchema: permissiveInput("set_budget", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "set_budget", "money:write", schema, args, async (a) => {
+          return setBudget(ctx, a.amount);
+        });
+      }
+    );
+  }
+
+  // 52. update_payment_todo (money:write) — PATCH /api/payment-todos/[id]
+  if (hasScope("money:write")) {
+    const schema = UpdatePaymentTodoSchema.extend({ todoId: z.string().uuid() }).refine(
+      hasChange("todoId"),
+      { message: NO_CHANGE }
+    );
+    server.registerTool(
+      "update_payment_todo",
+      {
+        description:
+          "Changes a promised payment: title, amount (whole taka), category, dueOn (YYYY-MM-DD or null), repeat (none or monthly) or note. A paid one only takes a new note. Ids come from list_payment_todos.",
+        inputSchema: permissiveInput("update_payment_todo", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "update_payment_todo", "money:write", schema, args, async (a) => {
+          const { todoId, ...fields } = a;
+          return updatePaymentTodo(ctx, todoId, fields);
+        });
+      }
+    );
+  }
+
+  // 53. undo_payment_paid (money:write) — POST /api/payment-todos/[id]/unpaid
+  if (hasScope("money:write")) {
+    const schema = z.object({
+      todoId: z.string().uuid(),
+    });
+    server.registerTool(
+      "undo_payment_paid",
+      {
+        description:
+          "Undoes mark_payment_paid, like the Undo button: the payment is open again, the spending it logged is removed, and so is its next monthly copy if still untouched. Use the id of a paid item from list_payment_todos. Returns { todo, summary }.",
+        inputSchema: permissiveInput("undo_payment_paid", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "undo_payment_paid", "money:write", schema, args, async (a) => {
+          return undoPaymentPaid(ctx, a.todoId);
+        });
+      }
+    );
+  }
+
+  // 54. add_expenses (money:write) — batch of add_expense
+  if (hasScope("money:write")) {
+    const advertised = z.object({ expenses: z.array(CreateExpenseSchema).min(1).max(MAX_BATCH) });
+    const schema = z.object({ expenses: z.array(z.unknown()).min(1).max(MAX_BATCH) });
+    server.registerTool(
+      "add_expenses",
+      {
+        description:
+          "Logs up to 20 expenses in one call, same fields as add_expense (category: food, transport, study, bills, health, shopping, fun, giving or other; whole taka; spentOn not in the future). Every item is checked first; the valid ones are created in order and each bad one is listed in failed with its index and error, so resend only those. summary is the spending summary after the last one created.",
+        inputSchema: permissiveInput("add_expenses", advertised),
+      },
+      async (args) => {
+        return runTool(ctx, "add_expenses", "money:write", schema, args, async (a) => {
+          const { created, failed } = await runBatch("add_expenses", a.expenses, CreateExpenseSchema, (e) =>
+            createExpense(ctx, e)
+          );
+          const last = created[created.length - 1];
+          return {
+            created: created.map(({ index, value }) => ({ index, expense: value.expense })),
+            failed,
+            summary: last ? last.value.summary : null,
+          };
+        });
+      }
+    );
+  }
+
+  // 55. add_link (links:write) — POST /api/links
+  if (hasScope("links:write")) {
+    const schema = CreateLinkSchema;
+    server.registerTool(
+      "add_link",
+      {
+        description:
+          "Adds a quick link (max 12; the 13th gives conflict: limit_reached). title 1-40 chars; url must start with http:// or https://; icon: link, book-open, graduation-cap, briefcase, user, github, linkedin, globe, code or mail (default link). Only do this when Rony asks.",
+        inputSchema: permissiveInput("add_link", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "add_link", "links:write", schema, args, async (a) => {
+          return createLink(ctx, a);
+        });
+      }
+    );
+  }
+
+  // 56. update_link (links:write) — PATCH /api/links/[id]
+  if (hasScope("links:write")) {
+    const schema = UpdateLinkSchema.extend({ linkId: z.string().uuid() }).refine(
+      hasChange("linkId"),
+      { message: NO_CHANGE }
+    );
+    server.registerTool(
+      "update_link",
+      {
+        description:
+          "Changes a quick link's title, url or icon (same rules as add_link). Link ids come from list_links.",
+        inputSchema: permissiveInput("update_link", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "update_link", "links:write", schema, args, async (a) => {
+          const { linkId, ...fields } = a;
+          return updateLink(ctx, linkId, fields);
         });
       }
     );
