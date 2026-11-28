@@ -47,6 +47,10 @@ function renderScopeChips(scopes: Scope[]) {
     chips.push({ label: "links r", isWrite: false });
   }
 
+  if (scopes.includes("activity:read")) {
+    chips.push({ label: "activity r", isWrite: false });
+  }
+
   return (
     <div className="flex flex-wrap gap-1">
       {chips.map((c) => (

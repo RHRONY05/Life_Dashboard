@@ -55,11 +55,12 @@ POST /api/mcp
 | `tasks:write` | `add_task`, `update_task`, `complete_task`, `reopen_task`, `move_task`, `create_list`, `add_list_item`, `move_to_list` | ☐ |
 | `trackers:read` | `list_trackers`, `get_tracker` | ✅ |
 | `trackers:write` | `create_tracker`, `add_tracker_items`, `set_item_status`, `schedule_item` | ☐ |
-| `money:read` | `get_balances`, `get_person_history`, `get_spending`, `list_payment_todos` | ✅ |
+| `money:read` | `get_balances`, `get_person_history`, `get_spending`, `list_payment_todos`, `list_expenses`, `get_iou_reminder` | ✅ |
 | `money:write` | `add_money_entry`, `add_expense`, `add_payment_todo`, `mark_payment_paid` | ☐ |
 | `renewals:read` | `list_renewals` | ✅ |
 | `renewals:write` | `add_renewal`, `update_renewal`, `mark_renewed`, `mark_ended` | ☐ |
 | `links:read` | `list_links` | ✅ |
+| `activity:read` | `get_activity` (the Activity log: what keys did, never their arguments) | ✅ |
 | `notes:read` | `list_notes`, `get_note` | ✅ |
 | `notes:write` | `create_note`, `append_to_note`, `replace_note_section`, `update_note` | ☐ |
 | (none) | `whoami` | always |
@@ -97,6 +98,8 @@ Agents may write to today or any later date; past dates → error `past_date`.
 | `add_money_entry` | money:write | "Records money between Rony and a person. kind: lent (Rony gave money), borrowed (Rony received money), received (person paid Rony back), paid (Rony paid the person back). Amount in whole taka. Creates the person if new." | `{ personName, kind, amount, note?, occurredOn? }` | `{ entry, person }` |
 | `get_spending` | money:read | "Gets how much Rony spent today, this week (Saturday to Friday) and this month, the monthly budget left, and this month's totals per category. Amounts in taka." | `{}` | `SpendingSummary` (04) |
 | `add_expense` | money:write | "Logs money Rony spent (not lending or paying people back; use add_money_entry for that). category: food, transport, study, bills, health, shopping, fun, giving or other. Amount in whole taka." | `{ amount, category, note?, spentOn? }` | `{ expense, summary }` (one level; `summary` is the same as `get_spending`) |
+| `list_expenses` | money:read | "Lists Rony's expenses newest first, like the Spending page. month is YYYY-MM (default this month; no future months). query searches notes and categories (without month it searches all time). category filters. limit 1-200 (default 100). Returns total and count of all matches and truncated if more than limit. Amounts in taka." | `{ month?: "YYYY-MM", query?: 1–100, category?, limit?: 1–200 }` | `{ month, expenses: Expense[], total, count, truncated }` (`month` is null for a query-only search; a future month → `invalid_input`) |
+| `get_iou_reminder` | money:read | "Gets the ready-to-send reminder message for a person (by name or id). Returns the reminder text when they owe Rony; empty text if Rony owes them; a settled balance gives conflict: already_settled." | `{ personName }` | `{ person: { id, name, balance }, text }` (07 §3c) |
 | `list_payment_todos` | money:read | "Lists the payments Rony has promised to make (donations, giveaways, money for home) that are still open, with the total, and the ones paid in the last 90 days." | `{}` | `GET /api/payment-todos` output |
 | `add_payment_todo` | money:write | "Adds a payment Rony has promised to make but not paid yet (not a debt to a person; use add_money_entry for that). category defaults to giving. Amount in whole taka." | `{ title, amount, category?, dueOn?: DayRef, repeat?: "none"\|"monthly", note? }` | `PaymentTodo` |
 | `mark_payment_paid` | money:write | "Marks a promised payment as paid after Rony says he paid it, found by id or title (case-insensitive). This logs it as spending." | `{ todo: string }` (two or more open payments with that title → `conflict: ambiguous (ids: …)`, call again with one id) | `{ todo, expense, next }` |
@@ -105,6 +108,7 @@ Agents may write to today or any later date; past dates → error `past_date`.
 | `update_renewal` | renewals:write | "Changes fields of a renewal, e.g. its date or price." | `{ renewalId, …fields }` | `Renewal` |
 | `mark_renewed` | renewals:write | "Moves a monthly or yearly renewal's date forward by one cycle after it was paid." | `{ renewalId }` | `Renewal` |
 | `mark_ended` | renewals:write | "Marks a renewal as ended (cancelled or expired)." | `{ renewalId }` | `Renewal` |
+| `get_activity` | activity:read | "Gets the Activity log: what API keys (agents) did in Rony's app, newest first. Filter by keyName (case-insensitive, exact) or since (ISO datetime). You only see rows for tools your own key's scopes cover (e.g. money rows need a money scope). Never includes arguments." | `{ limit?: 1–100 (default 30), keyName?, since?: ISO datetime }` | `{ entries: [{ at, keyName, tool, result, summary, error?, durationMs }] }` |
 | `list_links` | links:read | "Lists Rony's quick links (his other apps and profiles)." | `{}` | `{ links: Link[] }` |
 | `list_notes` | notes:read | "Lists all of Rony's Canvas pages as a tree: each page's id, title, path (e.g. 'DevTools / Backend tips'), depth and section headings, so you can pick the right page and section before editing. His Scratch page is private to his browser and is never listed." | `{ query?: string (1–100) }` | `{ pages: { id, title, path, parentId, depth, pinned, headings: string[] /* H1–H3, max 30 */, createdBy, updatedAt }[] }` (tree order) |
 | `get_note` | notes:read | "Gets one page as Markdown, found by id, path ('DevTools / Backend tips') or title (case-insensitive). Keep image lines like ![](sb:…) unchanged when you write the page back. Pass updatedAt as expectedUpdatedAt when you replace a section or rewrite the page." | `{ note: string }` | `{ id, title, path, markdown, headings, children: {id, title}[], createdBy, updatedAt }` |
@@ -138,7 +142,8 @@ Every agent write stamps `created_by = <key name>` (tasks, trackers, entries, ex
 - **Limit per key:** 30 tool calls per rolling 60 s and 1000 per rolling 24 h. Count `agent_audit` rows for the key in the window **excluding** `result = 'rate_limited'` (so being blocked doesn't extend the block). `N seconds` = time until the oldest counted row leaves the window, rounded up.
 - `tools/list` and `initialize` are not counted or logged; only `tools/call`.
 - **Audit row** for every `tools/call`: `key_id`, `key_name`, `tool`, `result`, `summary` (07 §6), sanitised `args` (07 §6), `error` (the tool text for non-ok), `duration_ms`.
-- The Settings → Activity table reads these rows.
+- The Settings → Activity table reads these rows (the owner sees all of them).
+- `get_activity` shows an agent only the rows its own key could produce or see: tool names from `visibleAuditTools(scopes)` (`domain/keys.ts`) = `auth`, scope-less tools, and every tool whose scope family (`tasks:`, `money:`, …) the key holds at least one scope of. So a `tasks:read` + `activity:read` key never sees an `add_money_entry` row. The filter is in the query (`tool in (…)`), so `limit` still returns up to `limit` visible rows.
 
 ## 7. Connecting clients (shown in the key dialog, and in `docs/agents.md`)
 Use `APP_URL` for the URL. Tabs in the dialog:
@@ -158,8 +163,8 @@ claude mcp add --transport http life-dashboard https://life.rhrony05.me/api/mcp 
 Suggested scopes (pre-filled when the name typed is one of these; Rony can change them):
 | Name | Scopes |
 |---|---|
-| Muse | tasks:read+write, trackers:read+write, money:read+write, renewals:read, links:read, notes:read+write |
-| Antigravity | tasks:read+write, trackers:read+write, renewals:read+write, money:read, links:read |
+| Muse | tasks:read+write, trackers:read+write, money:read+write, renewals:read, links:read, notes:read+write, activity:read |
+| Antigravity | tasks:read+write, trackers:read+write, renewals:read+write, money:read, links:read, activity:read |
 | Claude Code | same as Antigravity |
 
 ## 8. Things that must not happen (tests check each one)

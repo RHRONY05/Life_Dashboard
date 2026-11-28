@@ -874,6 +874,7 @@ export const SCOPES = [
   "links:read",
   "notes:read",
   "notes:write",
+  "activity:read",
 ] as const;
 
 export type Scope = (typeof SCOPES)[number];

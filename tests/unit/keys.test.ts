@@ -6,6 +6,7 @@ import {
   looksLikeKey,
   rateLimit,
   TOOL_SCOPE,
+  visibleAuditTools,
   SCOPES,
   ToolName,
 } from "@/lib/domain/keys";
@@ -103,9 +104,21 @@ describe("domain/keys", () => {
     });
   });
 
+  it("visibleAuditTools limits get_activity to the key's scope families", () => {
+    const tools = visibleAuditTools(["tasks:read", "activity:read"]);
+    expect(tools).toContain("auth");
+    expect(tools).toContain("whoami");
+    expect(tools).toContain("get_board");
+    expect(tools).toContain("add_task");
+    expect(tools).toContain("get_activity");
+    expect(tools).not.toContain("add_money_entry");
+    expect(tools).not.toContain("list_expenses");
+    expect(visibleAuditTools(["money:read"])).toContain("add_money_entry");
+  });
+
   it("has a scope entry (or null for whoami) for every tool", () => {
     const allTools = Object.keys(TOOL_SCOPE) as ToolName[];
-    expect(allTools.length).toBe(38);
+    expect(allTools.length).toBe(41);
 
     for (const tool of allTools) {
       const scope = TOOL_SCOPE[tool];

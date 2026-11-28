@@ -1,4 +1,7 @@
-import { Ctx } from "@/lib/ctx";
+import { Ctx, assertScope } from "@/lib/ctx";
+import { escapeLike, exactNameMatches } from "@/lib/domain/like";
+import { visibleAuditTools } from "@/lib/domain/keys";
+import type { Scope } from "@/lib/schemas";
 import {
   AuditListResponseDto,
   AuditResultType,
@@ -25,6 +28,9 @@ interface RawAuditRow {
 export interface ListAuditOptions {
   before?: number;
   keyId?: string;
+  keyName?: string;
+  since?: string;
+  tools?: string[];
   limit?: number;
 }
 
@@ -54,6 +60,19 @@ export async function listAudit(
     query = query.eq("key_id", options.keyId);
   }
 
+  if (options.keyName) {
+    // case-insensitive; callers post-filter with exactNameMatches (escapeLike can over-match)
+    query = query.ilike("key_name", escapeLike(options.keyName.trim()));
+  }
+
+  if (options.tools) {
+    query = query.in("tool", options.tools);
+  }
+
+  if (options.since) {
+    query = query.gte("created_at", options.since);
+  }
+
   const { data, error } = await query;
 
   if (error) {
@@ -78,6 +97,46 @@ export async function listAudit(
       })
     ),
     hasMore,
+  };
+}
+
+export interface ActivityEntryDto {
+  at: string;
+  keyName: string;
+  tool: string;
+  result: AuditResultType;
+  summary: string;
+  error?: string;
+  durationMs: number;
+}
+
+/**
+ * Agent view of the Activity log (V12 get_activity): newest first, no args, only the fields below.
+ */
+export async function listActivity(
+  ctx: Ctx,
+  options: { limit?: number; keyName?: string; since?: string } = {}
+): Promise<{ entries: ActivityEntryDto[] }> {
+  assertScope(ctx, "activity:read");
+  // An agent only sees rows of tools its own scopes cover; the owner sees everything.
+  const tools = ctx.actor.type === "agent" ? visibleAuditTools(ctx.actor.scopes as Scope[]) : undefined;
+  const { rows: found } = await listAudit(ctx, {
+    limit: options.limit ?? 30,
+    keyName: options.keyName,
+    since: options.since,
+    tools,
+  });
+  const rows = options.keyName ? exactNameMatches(found, "keyName", options.keyName) : found;
+  return {
+    entries: rows.map((r) => ({
+      at: r.createdAt,
+      keyName: r.keyName,
+      tool: r.tool,
+      result: r.result,
+      summary: r.summary,
+      ...(r.error ? { error: r.error } : {}),
+      durationMs: r.durationMs,
+    })),
   };
 }
 

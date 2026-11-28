@@ -47,12 +47,15 @@ import {
 import {
   getMoneyOverview,
   getPersonEntries,
+  getPersonReminderWithPerson,
   createEntry as createMoneyEntry,
 } from "@/lib/services/money";
 import {
   getSpendingSummary,
   createExpense,
+  listMonthExpenses,
 } from "@/lib/services/spending";
+import { listActivity } from "@/lib/services/audit";
 import {
   listPaymentTodos,
   createPaymentTodo,
@@ -74,6 +77,24 @@ import {
   replaceNoteSection,
   updateNoteForAgent,
 } from "@/lib/services/notes";
+
+// Finds a person by id or by exact (case-insensitive) name; the name lookup never uses wildcards.
+async function resolvePersonId(ctx: Ctx, nameOrId: string): Promise<string> {
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(nameOrId);
+  let query = ctx.db.from("people").select("id, name").eq("user_id", ctx.userId);
+  if (isUuid) {
+    query = query.eq("id", nameOrId);
+  } else {
+    query = query.ilike("name", escapeLike(nameOrId.trim()));
+  }
+  const { data: people, error } = await query.limit(20);
+  if (error) throw error;
+  const person = (isUuid ? people : exactNameMatches(people, "name", nameOrId))?.[0];
+  if (!person) {
+    throw new NotFoundError(`No person found named '${nameOrId}'`);
+  }
+  return person.id;
+}
 
 export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
   const actor = ctx.actor.type === "agent" ? ctx.actor : null;
@@ -526,20 +547,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
       },
       async (args) => {
         return runTool(ctx, "get_person_history", "money:read", schema, args, async (a) => {
-          const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(a.personName);
-          let query = ctx.db.from("people").select("id, name").eq("user_id", ctx.userId);
-          if (isUuid) {
-            query = query.eq("id", a.personName);
-          } else {
-            query = query.ilike("name", escapeLike(a.personName.trim()));
-          }
-          const { data: people, error } = await query.limit(20);
-          if (error) throw error;
-          const person = (isUuid ? people : exactNameMatches(people, "name", a.personName))?.[0];
-          if (!person) {
-            throw new NotFoundError(`No person found named '${a.personName}'`);
-          }
-          return getPersonEntries(ctx, person.id);
+          return getPersonEntries(ctx, await resolvePersonId(ctx, a.personName));
         });
       }
     );
@@ -833,6 +841,73 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
         return runTool(ctx, "list_links", "links:read", null, args, async () => {
           const links = await listLinks(ctx);
           return { links };
+        });
+      }
+    );
+  }
+
+  // 32b. list_expenses (money:read)
+  if (hasScope("money:read")) {
+    const schema = z.object({
+      month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "month must be YYYY-MM").optional(),
+      query: z.string().trim().min(1).max(100).optional(),
+      category: z.enum(SpendingCategories).optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+    });
+    server.registerTool(
+      "list_expenses",
+      {
+        description:
+          "Lists Rony's expenses newest first, like the Spending page. month is YYYY-MM (default this month; no future months). query searches notes and categories (without month it searches all time). category filters. limit 1-200 (default 100). Returns total and count of all matches and truncated if more than limit. Amounts in taka.",
+        inputSchema: permissiveInput("list_expenses", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "list_expenses", "money:read", schema, args, async (a) => {
+          return listMonthExpenses(ctx, a);
+        });
+      }
+    );
+  }
+
+  // 32c. get_iou_reminder (money:read)
+  if (hasScope("money:read")) {
+    const schema = z.object({
+      personName: z.string().trim().min(1).max(60),
+    });
+    server.registerTool(
+      "get_iou_reminder",
+      {
+        description:
+          "Gets the ready-to-send reminder message for a person (by name or id). Returns the reminder text when they owe Rony; empty text if Rony owes them; a settled balance gives conflict: already_settled.",
+        inputSchema: permissiveInput("get_iou_reminder", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "get_iou_reminder", "money:read", schema, args, async (a) => {
+          const personId = await resolvePersonId(ctx, a.personName);
+          const { text, person } = await getPersonReminderWithPerson(ctx, personId);
+          return { person: { id: person.id, name: person.name, balance: person.balance }, text };
+        });
+      }
+    );
+  }
+
+  // 32d. get_activity (activity:read)
+  if (hasScope("activity:read")) {
+    const schema = z.object({
+      limit: z.number().int().min(1).max(100).optional(),
+      keyName: z.string().trim().min(1).max(40).optional(),
+      since: z.string().datetime({ offset: true }).optional(),
+    });
+    server.registerTool(
+      "get_activity",
+      {
+        description:
+          "Gets the Activity log: what API keys (agents) did in Rony's app, newest first. Filter by keyName (case-insensitive, exact) or since (ISO datetime). You only see rows for tools your own key's scopes cover (e.g. money rows need a money scope). Never includes arguments.",
+        inputSchema: permissiveInput("get_activity", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "get_activity", "activity:read", schema, args, async (a) => {
+          return listActivity(ctx, a);
         });
       }
     );
