@@ -255,6 +255,10 @@ Tools in `src/lib/agent/tools.ts` are touched by V11–V14, so those run one at 
   - `docs/learn/testing-types.md` in Rony's 4-question format, with one real example from this repo per test type.
   - **Docs:** `09-TESTING.md`, `02` (dev deps).
 
+- [ ] **V16c Small follow-ups found during M6**
+  - Today input: text typed before React hydrates is dropped (a few hundred ms after first paint). Keep the typed value on hydration (e.g. read the DOM value on mount) or show the input disabled until hydrated.
+  - Replace the e2e `waitForHydration` check on React's internal `__reactProps` key with a stable app signal (e.g. `data-hydrated` on the shell after mount).
+
 - [ ] **V17 Final** — lead
   - `npm run test:all` + new suites green; production deploy; prod MCP check with a temporary e2e-user key (then revoke); Lighthouse on prod; PROGRESS.md + milestone report `docs/milestones/M6.md`; message to Rony: what changed, how to give Muse delete, how to explain each test type.
 
