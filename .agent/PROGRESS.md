@@ -20,7 +20,7 @@
 | | |
 |---|---|
 | **Phase** | M6 Assistant-ready (V11–V17), orchestrated by Claude Code |
-| **Next task** | V11 MCP bug fixes |
+| **Next task** | V12 (in review), V16 first half (built), then V13 |
 | **Blocked on** | — |
 | **Production URL** | https://dashboard.rhrony05.me (fallback https://life-rony.vercel.app) |
 | **Last updated** | 2026-11-28 by Claude Code (audit report + M6 plan) |
@@ -268,3 +268,10 @@ Did: resolved mobile PWA installation failure ("This app cannot be installed" in
 Tests: typecheck ✅ unit ✅ (108 passed) build ✅
 Deploy: https://life-rony.vercel.app · prod check ✅
 Commits: fix(pwa): allow public access to manifest.json and add maskable icon for mobile install
+
+### 2026-11-28 — Claude Code (lead) + Sonnet 5.5 / Opus 5.5 / Antigravity Hydrogen — V11 + V15
+Did: V11 (Sonnet build, Opus review): invalid_input mapping, past_date kept, schedule_item scope, update_note stale guard, SDK-level permissive schemas so bad input is audited, literal name matching (%, _, * + exact post-filter), ambiguous payments, flat replies. V15 (Hydrogen build, Sonnet review): Canvas tree a11y, spending test, lint, Next 16.4.6, dashboard.rhrony05.me.
+Tests: typecheck ✅ lint ✅ (0) unit ✅ 121 int ✅ 36 e2e ✅ (87 + the 9 interference failures re-run alone: 10/10) live MCP hunt ✅ 102/102
+Deploy: push main → Vercel
+Problems / surprises: parallel agents running DB tests share the e2e user and wipe each other's data → rule added to 08 M6 header.
+Next: V12 review, V16a review, V13.

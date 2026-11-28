@@ -189,9 +189,10 @@ M3b (Canvas v2 + Money v2) is done after M3 and before V6, in the order V3c → 
 **Builders / reviewers:** Sonnet 5.5 and Opus 5.5 (Claude Code subagents); Antigravity `gemini-4-neon-*` and `gemini-4-hydrogen-*` via `agy -p … --model …` in the terminal.
 **Loop per task:** build → review by a *different* model → lead runs typecheck, lint, unit, int, e2e and reads the diff → fix → commit → push to `main` (Vercel deploys) → prod check.
 Tools in `src/lib/agent/tools.ts` are touched by V11–V14, so those run one at a time. Independent work (V15, V16) may run in parallel in git worktrees.
+**Only one agent at a time runs `test:int` or Playwright e2e/api**: they all share the single e2e Supabase user and reset its data, so parallel runs wipe each other's rows (seen 2026-11-28: 9 false e2e failures). Parallel builders run typecheck, lint, unit and build only; the lead schedules DB tests.
 🎓 = a test type Rony should be able to explain in a viva; each gets a section in `docs/learn/testing-types.md`.
 
-- [ ] **V11 MCP bug fixes** — build: Sonnet 5.5 · review: Opus 5.5
+- [x] **V11 MCP bug fixes** — build: Sonnet 5.5 · review: Opus 5.5 (2026-11-28: all 8 + schedule_item wrap; Opus found past_date regression and `*` wildcard, both fixed; live hunt 102/102)
   1. `run-tool.ts` maps `InvalidInputError` → `invalid_input: <message>`. `createRenewal`/`updateRenewal` reject a missing `renewsOn` unless cycle is `free` (`invalid_input: renewsOn required…`). An impossible date (`2026-13-45`) → `invalid_input`.
   2. `scheduleTrackerItem` needs `trackers:write` only (it creates/moves the linked task on the tracker's behalf).
   3. `update_note` requires `expectedUpdatedAt` whenever `markdown` is given (title-only rename may omit it).
@@ -231,7 +232,7 @@ Tools in `src/lib/agent/tools.ts` are touched by V11–V14, so those run one at 
   - **Tests:** key without delete scope can't see or call delete tools; with it, deletes exactly one row of its own user; owner toggles scope → next call reflects it; e2e for the scope editor (desktop + mobile), axe clean.
   - **Docs:** `05`, `04`, `06`, `10-STATES`, `docs/agents.md`.
 
-- [ ] **V15 Cleanup** — build: Antigravity Hydrogen · review: Sonnet 5.5
+- [x] **V15 Cleanup** — build: Antigravity Hydrogen · review: Sonnet 5.5 (2026-11-28: Vercel APP_URL was already dashboard.rhrony05.me; nodemailer major deferred, low risk)
   - Canvas page-tree row: no nested interactive (axe `nested-interactive` clean).
   - `spending.spec.ts` targets the visible BudgetBar; commit the 8 new mobile visual baselines after an eye check.
   - Lint: fix the 3 `any` in `tests/e2e/capture-mobile-screens.spec.ts`.
