@@ -19,11 +19,11 @@
 ## Now
 | | |
 |---|---|
-| **Phase** | Complete (V0–V10 shipped to production) |
-| **Next task** | — |
+| **Phase** | M6 Assistant-ready (V11–V17), orchestrated by Claude Code |
+| **Next task** | V11 MCP bug fixes |
 | **Blocked on** | — |
-| **Production URL** | https://life-rony.vercel.app (and https://life.rhrony05.me once Cloudflare CNAME added) |
-| **Last updated** | 2026-11-16 by Antigravity (Mobile task input overhaul: form wrapper, enterKeyHint="done", interactive left plus button, and explicit inline [+ Add] button when typing) |
+| **Production URL** | https://dashboard.rhrony05.me (fallback https://life-rony.vercel.app) |
+| **Last updated** | 2026-11-28 by Claude Code (audit report + M6 plan) |
 
 ## Human steps
 Things only the human can do. Agents add to this list; the human ticks them.
@@ -75,11 +75,6 @@ Written by `/project-config` (item · ✅/❌ · what was done / what Rony must 
 | Project grants | ✅ | 5 MCP wildcards + 12 URL rules written to 0948a4e5-58ee-4bc3-8ceb-0c28c8cff494.json | 2026-11-02 Antigravity |
 | CLI tools | ✅ | Node v20.19.2, Git 2.47.1 | 2026-11-02 Antigravity |
 
-## Lighthouse
-| Page | Mobile perf / a11y / BP | Desktop perf / a11y / BP |
-|---|---|---|
-| — | — | — |
-
 ## Decisions made during the build
 Agents append one line per choice the docs didn't cover (newest last). If it changes a doc, update the doc too.
 - 2026-11-02: Planning. See `AGENTS.md` "Key decisions".
@@ -90,6 +85,7 @@ Agents append one line per choice the docs didn't cover (newest last). If it cha
 - 2026-11-03: Planning v4 (after M1). Added **Canvas** (`/canvas`: Scratch in IndexedDB + saved notes with images, TipTap) as the new **M2** (V3a, V3b). Old M2–M4 are now M3–M5; task numbers V4–V10 are unchanged. MCP gets `notes:read` / `notes:write` (32 tools).
 - 2026-11-04: Planning v5 (after M3, from Rony using Canvas). Added **M3b Canvas v2** (V3c, V3d), built before M4: save-queue fix for the false "changed somewhere else" warning (overlapping saves sent an old `baseUpdatedAt`), plain-text `Ctrl+C` and http(s)/www-only autolink (copied commands turned into Markdown links), pages tree (3 levels), tabs, folding, pins, and agent page tools `append_to_note`, `replace_note_section`, `update_note` with a one-step Undo (35 tools). Added the **Docs follow code** rule, the "Changes outside tasks" list and `/sync-docs`. Same day: added **Money v2** (V5a IOU ledger: `+` per person, edit entry, running balance, breakdown chips, copy reminder, Remind me, import from notes; V5b To pay tab with `payment_todos`, Giving category, past months, search, CSV export; 3 more MCP tools → 38) to the same milestone, now **M3b Canvas v2 + Money v2**, one goal. Found while planning: the IOU/spending "via" badge compares with `"human"` instead of `"owner"`, and per-person add and entry edit were missing (no `PATCH /api/money/entries/[id]`).
 - 2026-11-02: Planning. The Supabase org already has 2 active free projects (`vocab`, `brew-bari-demo`), so this app shares `vocab` instead of creating a third.
+- 2026-11-28: Audit (`docs/reports/2026-11-28-e2e-and-mcp-audit.md`) → M6. **Rony re-opened "agents get no delete"**: delete becomes opt-in per key via `*:delete` scopes, off by default (V14 updates AGENTS.md and the rules). Rony also approved autonomous work: lead = Claude Code, builders Sonnet 5.5 / Opus 5.5 / Antigravity Neon + Hydrogen, deploy by pushing `main` (Vercel Git integration), and the V16 dev dependencies (fast-check, Stryker; k6 and ZAP run in Docker).
 
 ## Session log
 Newest at the bottom. One entry per task. Keep entries short.
@@ -139,14 +135,6 @@ Deploy: https://life-rony.vercel.app · prod check ✅ (login, fetched board, cr
 Commits: 6def8bd feat(v3): Today board, lists, domain logic, API routes, and tests
 Problems / surprises: none; Vocab app verified healthy on vocab.rhrony05.me
 Next: V3a Canvas: editor + Scratch
-
-### 2026-11-03 16:15 — Antigravity — V3a Canvas: editor + Scratch
-Did: installed TipTap v3 packages (3.32.2) and idb (8.0.4); updated shell (AppHeader and TabBar to 6 columns with Canvas, ShortcutsDialog with `g c`, `Ctrl+Alt+M`, `Ctrl+S`); built pure domain logic (`fitWithin`, `looksLikeMarkdown`, `titleFromText`, `imageRefs`, `unreferencedPaths`); built canvas modules (`editor.ts` with custom `CanvasImage` node, `paste.ts` with `cleanPastedHtml` and smart paste analyzer, `markdown.ts` with exact AST serializer, `images.ts` with client-side WebP shrinking, `scratch-store.ts` with IndexedDB persistence); built `/canvas` client-side editor with toolbar, tab ownership via Web Locks + BroadcastChannel, Clear Scratch with 10s Undo toast, Copy as Markdown, and desktop/mobile parity; wrote unit and e2e test suites.
-Tests: typecheck ✅ lint ✅ (0 warnings) unit ✅ (32 passed) int ✅ (5 passed) e2e ✅ (20 passed, 7 skipped for viewport) build ✅
-Deploy: https://life-rony.vercel.app · prod check ✅
-Commits: feat(v3a): Canvas page, TipTap v3 Scratch editor, IndexedDB persistence, tests
-Problems / surprises: Web Locks in React 19 fast-mount required abort signal and module-level lock persistence to prevent double-mount contention
-Next: V3b Canvas: saved notes + images
 
 ### 2026-11-02 23:25 — Antigravity — Desktop/Mobile separation & ThemeToggle (User Feedback)
 Did: fixed CSS cascade collision where ui.css display definitions overrode Tailwind responsive utilities; wrapped topbar, m-header, tabbar, rail, and day-switcher in strict media queries so mobile elements never leak onto desktop and vice versa; built ThemeToggle component with light default theme and local storage persistence; added ThemeToggle to both AppHeader and MobileHeader; updated project rules (.agent/rules/life-dashboard.md and AGENTS.md) requiring strict desktop (1440x900) and mobile (390x844) parity and light default theme across every module; took live screenshots and verified on production.

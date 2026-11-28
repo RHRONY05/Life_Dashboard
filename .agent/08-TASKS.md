@@ -17,6 +17,7 @@ End with the milestone report described in `workflows/next-task.md`.
 | **M3b Canvas v2 + Money v2** | V3c, V3d, V5a, V5b | Canvas without false "changed somewhere else" warnings, plain-text copy, pages inside pages, tabs, folding, pins, agent-ready pages with Undo. Money with a real IOU ledger (add to a person, edit entries, running balance, reminders, import from notes), a **To pay** list, past months, search and CSV export. Built after M3, before M4, all fully tested. |
 | **M4 Renewals + Settings** | V6, V7 | Renewals with morning reminder emails, quick links, API keys and the activity log |
 | **M5 Agents + Final** | V8, V9, V10 | The MCP server, Muse / Antigravity / Claude Code connected, final Lighthouse, learning notes |
+| **M6 Assistant-ready** | V11–V17 | A personal assistant can see and do everything Rony does over MCP, delete only when Rony switches it on per key, plus the full testing toolbox (CI, fuzz, property, load, security, mutation, agent eval). Orchestrated by Claude Code (lead) with Sonnet 5.5, Opus 5.5 and Antigravity Neon / Hydrogen. Source: `docs/reports/2026-11-28-e2e-and-mcp-audit.md`. |
 **From V2 on, every task ends with a production deploy** and the task's "Prod check", so Rony can use each module as soon as it is done.
 
 ```
@@ -182,6 +183,79 @@ M3b (Canvas v2 + Money v2) is done after M3 and before V6, in the order V3c → 
   - **AC:** everything green; targets met (or each miss explained); learning note and walkthrough delivered.
 
 ---
+
+## M6 Assistant-ready (2026-11-28)
+**Lead:** Claude Code (Opus 5.5) plans, briefs, verifies every diff and test run, keeps this file and PROGRESS.md, commits and deploys. It writes no feature code.
+**Builders / reviewers:** Sonnet 5.5 and Opus 5.5 (Claude Code subagents); Antigravity `gemini-4-neon-*` and `gemini-4-hydrogen-*` via `agy -p … --model …` in the terminal.
+**Loop per task:** build → review by a *different* model → lead runs typecheck, lint, unit, int, e2e and reads the diff → fix → commit → push to `main` (Vercel deploys) → prod check.
+Tools in `src/lib/agent/tools.ts` are touched by V11–V14, so those run one at a time. Independent work (V15, V16) may run in parallel in git worktrees.
+🎓 = a test type Rony should be able to explain in a viva; each gets a section in `docs/learn/testing-types.md`.
+
+- [ ] **V11 MCP bug fixes** — build: Sonnet 5.5 · review: Opus 5.5
+  1. `run-tool.ts` maps `InvalidInputError` → `invalid_input: <message>`. `createRenewal`/`updateRenewal` reject a missing `renewsOn` unless cycle is `free` (`invalid_input: renewsOn required…`). An impossible date (`2026-13-45`) → `invalid_input`.
+  2. `scheduleTrackerItem` needs `trackers:write` only (it creates/moves the linked task on the tracker's behalf).
+  3. `update_note` requires `expectedUpdatedAt` whenever `markdown` is given (title-only rename may omit it).
+  4. Wrong-type input returns `invalid_input: …` as a tool error **and** is written to the Activity log (validate in `runTool`, register permissive shapes or catch SDK validation).
+  5. Name lookups (`add_list_item`, `move_to_list`, `get_person_history`, `mark_payment_paid`) escape `%`, `_` and `\` so names match literally.
+  6. Two open payments with the same title → `conflict: ambiguous (ids: …)`.
+  7. `add_expense` returns `{ expense, summary }` (one level, one summary query).
+  8. `add_expense` description lists `giving`.
+  - **Tests:** an e2e/int case per bug (the 13 failing checks of the audit's live MCP hunt now pass).
+  - **Docs:** `05-MCP-AND-KEYS.md` §4/§5.
+
+- [ ] **V12 Assistant can see everything** — build: Sonnet 5.5 · review: Opus 5.5
+  - `list_expenses` (`money:read`): `{ month?: YYYY-MM, query?, category?, limit? }` → expenses newest first, same as the Spending list (past months, search).
+  - `get_iou_reminder` (`money:read`): `{ personName }` → the reminder text of 07 §3c.
+  - `get_activity` (new scope `activity:read`, default on for new keys): `{ limit?: 1–100, keyName?, since? }` → Activity log rows (no args with secrets).
+  - **Tests:** e2e MCP cases; read-only key sees them, cannot write.
+  - **Docs:** `05` (scopes table, tools), `04` if a service changes.
+
+- [ ] **V13 Assistant can do everything Rony does (no delete)** — build: Opus 5.5 (money), Sonnet 5.5 (rest) · review: the other one
+  - Today: `move_unfinished` (older/yesterday → today, like the button), `reorder_task` (position within day/list), `rename_list`, `reorder_list`.
+  - Trackers: `update_tracker` (name, description, archived), `update_tracker_item` (title, url, note, group).
+  - Money: `update_money_entry`, `settle_person`, `rename_person`, `import_ious` (pasted notes text, same parser and duplicate rule as the UI), `update_expense`, `set_budget`, `update_payment_todo`, `undo_payment_paid`.
+  - Links: `add_link`, `update_link` (new scope `links:write`).
+  - Batch: `add_tasks` (≤ 20), `add_expenses` (≤ 20), each counted as one call.
+  - Rate limit 120 / 60 s and 3000 / 24 h (`domain/keys.ts` + unit test).
+  - Key presets (05 §7) updated so Muse gets every read + write scope.
+  - **Tests:** e2e MCP case per tool, incl. scope denial; unit tests for any new domain logic.
+  - **Docs:** `05`, `04`, `07` (rate limit), `docs/agents.md`.
+
+- [ ] **V14 Delete permission Rony controls** — build: Opus 5.5 (backend), Antigravity Neon (Settings UI) · review: Sonnet 5.5 + Hydrogen (UI)
+  - Scopes `tasks:delete`, `trackers:delete`, `money:delete`, `renewals:delete`, `links:delete`, `notes:delete`: **never on by default**, shown in a separate red "Allow deleting" group in the key dialog.
+  - Delete tools calling the existing services: `delete_task`, `delete_list`, `clear_done_in_list`, `delete_tracker`, `delete_tracker_item`, `delete_money_entry`, `delete_person`, `delete_expense`, `delete_payment_todo`, `delete_renewal`, `delete_link`, `delete_note`. Replace the hard agent block in `deleteRenewal` with `assertScope(…:delete)`.
+  - `PATCH /api/keys/[id]` `{ scopes }` + a scope editor in Settings → API keys, so Rony can switch delete on/off on an existing key at any time (takes effect on the next call).
+  - Audit: delete rows carry what was deleted (title / amount / person) and show red in the Activity table.
+  - Server instructions: "Delete only when Rony clearly asks, and only with a delete scope."
+  - **Rule change (Rony, 2026-11-28):** update `AGENTS.md` key decisions, `rules/life-dashboard.md` "No delete capability…", `01-PRODUCT.md`.
+  - **Tests:** key without delete scope can't see or call delete tools; with it, deletes exactly one row of its own user; owner toggles scope → next call reflects it; e2e for the scope editor (desktop + mobile), axe clean.
+  - **Docs:** `05`, `04`, `06`, `10-STATES`, `docs/agents.md`.
+
+- [ ] **V15 Cleanup** — build: Antigravity Hydrogen · review: Sonnet 5.5
+  - Canvas page-tree row: no nested interactive (axe `nested-interactive` clean).
+  - `spending.spec.ts` targets the visible BudgetBar; commit the 8 new mobile visual baselines after an eye check.
+  - Lint: fix the 3 `any` in `tests/e2e/capture-mobile-screens.spec.ts`.
+  - Next.js 16.4.2 → 16.4.6 (+ `eslint-config-next`); assess nodemailer upgrade (major) and record the decision.
+  - Domain: replace `life.rhrony05.me` with `dashboard.rhrony05.me` in code fallbacks and docs; set Vercel `APP_URL` = `https://dashboard.rhrony05.me` (Vercel MCP via agy).
+  - PROGRESS.md: remove the duplicated Lighthouse table and V3a log entry.
+
+- [ ] **V16 Testing toolbox** 🎓 — build: Sonnet 5.5 (tests), Hydrogen (CI) · review: Opus 5.5
+  - 🎓 **CI** (continuous integration): GitHub Actions on every push: typecheck, lint, unit, build (int/e2e need Supabase secrets: run them only if repo secrets exist).
+  - 🎓 **Fuzz testing**: throw random/garbage arguments at every MCP tool; pass = never `server_error`, never a crash.
+  - 🎓 **Property-based testing** (`fast-check`, dev dep): money balances (balance = Σ signed entries; settle → 0), Saturday→Friday weeks, renewal cycle advance, IOU import parser never throws.
+  - 🎓 **Boundary / timezone tests**: 23:59 vs 00:00 Asia/Dhaka, month-end, leap day, week edge.
+  - 🎓 **Concurrency tests**: owner and agent edit the same note → stale conflict, no lost update; two `mark_payment_paid` at once → paid once.
+  - 🎓 **Cross-browser**: Playwright Firefox + WebKit projects for the smoke + today specs.
+  - 🎓 **Security scan (DAST)**: OWASP ZAP baseline (Docker) against production, passive only; fix any high/medium.
+  - 🎓 **Load / stress testing** (k6 via Docker) against a **local** server: MCP `get_board` + `add_task` at rising load; record p95 and the point where it fails.
+  - 🎓 **Mutation testing** (Stryker, dev dep) on `src/lib/domain/`: record the score, add tests for surviving mutants in money/dates.
+  - 🎓 **Agent evaluation**: a real assistant (Claude Code with a temporary e2e key) gets 10 plain-language requests ("I lent Rafi 500 for lunch", "move unfinished to today", …); pass = right tools, right rows, no extra writes.
+  - 🎓 Already done, explained in the note: static analysis, unit, integration, E2E, smoke, regression, API/contract, access-control, accessibility, visual regression, performance (Lighthouse), responsive, UI states/resilience, exploratory, dependency scanning, rate limiting. Plus the test pyramid and black-box vs white-box.
+  - `docs/learn/testing-types.md` in Rony's 4-question format, with one real example from this repo per test type.
+  - **Docs:** `09-TESTING.md`, `02` (dev deps).
+
+- [ ] **V17 Final** — lead
+  - `npm run test:all` + new suites green; production deploy; prod MCP check with a temporary e2e-user key (then revoke); Lighthouse on prod; PROGRESS.md + milestone report `docs/milestones/M6.md`; message to Rony: what changed, how to give Muse delete, how to explain each test type.
 
 ## Changes outside tasks
 Fixes and changes Rony asks for in chat, outside a task above. One line each, newest last: date · what changed · which docs were updated (`06`, `07 §8.3`…) or "no doc change: <why>".
