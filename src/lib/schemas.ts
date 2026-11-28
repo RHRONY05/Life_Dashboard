@@ -876,9 +876,37 @@ export const SCOPES = [
   "notes:read",
   "notes:write",
   "activity:read",
+  // Delete scopes (V14): never on by default or in a preset; Rony switches them on per key.
+  // A delete scope gives only the delete tools of its family (it implies neither read nor write).
+  "tasks:delete",
+  "trackers:delete",
+  "money:delete",
+  "renewals:delete",
+  "links:delete",
+  "notes:delete",
 ] as const;
 
 export type Scope = (typeof SCOPES)[number];
+
+/** The six opt-in delete scopes, one per family (05 §3). */
+export const DELETE_SCOPES = [
+  "tasks:delete",
+  "trackers:delete",
+  "money:delete",
+  "renewals:delete",
+  "links:delete",
+  "notes:delete",
+] as const satisfies readonly Scope[];
+
+/** PATCH /api/keys/[id]: the key's new scope list (≥ 1 known scopes; duplicates are dropped). */
+export const UpdateKeyScopesSchema = z.object({
+  scopes: z
+    .array(z.enum(SCOPES))
+    .min(1, "Select at least one scope")
+    .transform((list) => Array.from(new Set(list))),
+});
+
+export type UpdateKeyScopesInput = z.infer<typeof UpdateKeyScopesSchema>;
 
 export const CreateKeySchema = z.object({
   name: z
@@ -888,7 +916,8 @@ export const CreateKeySchema = z.object({
     .max(40, "Name must be 40 characters or less"),
   scopes: z
     .array(z.enum(SCOPES))
-    .min(1, "Select at least one scope"),
+    .min(1, "Select at least one scope")
+    .transform((list) => Array.from(new Set(list))),
 });
 
 export type CreateKeyInput = z.infer<typeof CreateKeySchema>;

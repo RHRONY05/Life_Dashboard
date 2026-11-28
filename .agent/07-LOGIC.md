@@ -257,10 +257,20 @@ Parse `itemsText` line by line: trim; skip empty lines; `## <text>` sets the cur
 | `add_link` / `update_link` | `add_link "GitHub"` / `update_link "GitHub"` |
 | read tools | the tool name, plus the main argument if any (`get_tracker "NeetCode 150"`) |
 | failed auth | `revoked key used` |
+| `delete_task` / `delete_tracker_item` / `delete_renewal` / `delete_link` | `delete_task "Buy milk"` / `delete_tracker_item "Two Sum"` / `delete_renewal "Vercel Pro"` / `delete_link "GitHub"` |
+| `delete_list` / `delete_tracker` | `delete_list "To do later" (3 items)` / `delete_tracker "NeetCode 150" (150 items)` (`1 item` for one) |
+| `clear_done_in_list` | `clear_done_in_list "To do later" (2 done)` |
+| `delete_money_entry` | `delete_money_entry Rafi paid back ৳500 "lunch"` (kind label as in `add_money_entry`; note only if any) |
+| `delete_person` | `delete_person "Rafi" (4 entries)` (`1 entry` for one) |
+| `delete_expense` | `delete_expense ৳120 food "biryani"` (note only if any) |
+| `delete_payment_todo` | `delete_payment_todo "Home" ৳3000` |
+| `delete_note` | `delete_note "DevTools / Tips" (+2 sub-pages)` (the path; ` (+N sub-page[s])` only when some went with it) |
+
+**Delete rows** (V14) say WHAT was deleted: the values come from the tool's `{ deleted: … }` result, which the service returns from the row it removed. A failed delete has no result, so its summary falls back to the argument (`delete_expense abcdef12`, `delete_person "Rafi"`, `delete_note "DevTools"`). `DELETE_TOOLS` / `isDeleteTool(tool)` (same file, no imports, safe in client code) name the 12 delete tools; the Activity table shows those rows in red. Nothing is stored for that: it is a check on `tool`, no schema change.
 
 `null` argument values (e.g. `{ amount: null }`, `{ note: null }`) are kept as `null`.
 
-**Tests (`audit.test.ts`):** a 300-char title is cut; `{ apiKey: "x" }` is dropped; 25-item array is truncated; null values are kept; a 5 KB object collapses; summary rows incl. the V13 tools and the batch rows.
+**Tests (`audit.test.ts`):** a 300-char title is cut; `{ apiKey: "x" }` is dropped; 25-item array is truncated; null values are kept; a 5 KB object collapses; summary rows incl. the V13 tools, the batch rows and every V14 delete tool (success and failed fallback). `keys.test.ts` checks that `DELETE_TOOLS` equals the `:delete` tools of `TOOL_SCOPE`.
 
 ## 7. API keys and rate limit (`domain/keys.ts`)
 - `generateKey(bytes: Uint8Array /* 32 */)` = `"ld_" + base64url(bytes)` with no padding → 46 chars.

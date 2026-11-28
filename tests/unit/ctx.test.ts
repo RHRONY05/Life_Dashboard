@@ -22,4 +22,14 @@ describe("assertScope (write includes read)", () => {
     const owner = { db: {}, userId: "u", actor: { type: "owner", email: "x" } } as unknown as Ctx;
     expect(() => assertScope(owner, "money:write")).not.toThrow();
   });
+
+  it("never lets read or write satisfy delete, nor delete satisfy read or write (V14)", () => {
+    expect(() => assertScope(agent(["money:read", "money:write"]), "money:delete")).toThrow(ScopeError);
+    expect(() => assertScope(agent(["money:delete"]), "money:read")).toThrow(ScopeError);
+    expect(() => assertScope(agent(["money:delete"]), "money:write")).toThrow(ScopeError);
+    expect(() => assertScope(agent(["tasks:delete"]), "money:delete")).toThrow(ScopeError);
+    expect(() => assertScope(agent(["money:delete"]), "money:delete")).not.toThrow();
+    const owner = { db: {}, userId: "u", actor: { type: "owner", email: "x" } } as unknown as Ctx;
+    expect(() => assertScope(owner, "notes:delete")).not.toThrow();
+  });
 });

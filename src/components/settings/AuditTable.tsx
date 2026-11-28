@@ -1,6 +1,7 @@
 "use client";
 
 import { AuditRowDto } from "@/lib/schemas";
+import { isDeleteTool } from "@/lib/domain/audit";
 import { Filter, ChevronDown } from "lucide-react";
 
 interface AuditTableProps {
@@ -117,55 +118,111 @@ export function AuditTable({
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredRows.map((r) => (
-                    <tr key={r.id}>
-                      <td className="font-mono text-xs text-ink-3 whitespace-nowrap">
-                        {formatAuditTime(r.createdAt)}
-                      </td>
-                      <td className="font-semibold text-ink whitespace-nowrap">
-                        {r.keyName}
-                      </td>
-                      <td className="text-xs">
-                        <span className="font-mono text-ink font-medium">
-                          {r.summary}
-                        </span>
-                        {r.error && (
-                          <span className="text-danger ml-2 text-xs">
-                            ({r.error})
+                  {filteredRows.map((r) => {
+                    const isDel = isDeleteTool(r.tool);
+                    return (
+                      <tr
+                        key={r.id}
+                        data-delete-row={isDel ? "true" : undefined}
+                        className={isDel ? "bg-danger-soft/35" : ""}
+                      >
+                        <td
+                          className={`font-mono text-xs whitespace-nowrap ${
+                            isDel
+                              ? "text-danger-text border-l-[3px] border-l-danger"
+                              : "text-ink-3"
+                          }`}
+                        >
+                          {formatAuditTime(r.createdAt)}
+                        </td>
+                        <td
+                          className={`font-semibold whitespace-nowrap ${
+                            isDel ? "text-danger-text" : "text-ink"
+                          }`}
+                        >
+                          {r.keyName}
+                        </td>
+                        <td className="text-xs">
+                          <span
+                            className={`font-mono font-medium ${
+                              isDel ? "text-danger-text" : "text-ink"
+                            }`}
+                          >
+                            {r.summary}
                           </span>
-                        )}
-                      </td>
-                      <td>{renderResultBadge(r.result)}</td>
-                      <td className="text-right font-mono text-xs text-ink-3">
-                        {r.durationMs.toLocaleString()}
-                      </td>
-                    </tr>
-                  ))}
+                          {isDel && (
+                            <span className="badge b-danger ml-2 align-middle">
+                              {r.result === "ok" ? "deleted" : "delete"}
+                            </span>
+                          )}
+                          {r.error && (
+                            <span className="text-danger ml-2 text-xs">
+                              ({r.error})
+                            </span>
+                          )}
+                        </td>
+                        <td>{renderResultBadge(r.result)}</td>
+                        <td
+                          className={`text-right font-mono text-xs ${
+                            isDel ? "text-danger-text" : "text-ink-3"
+                          }`}
+                        >
+                          {r.durationMs.toLocaleString()}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
 
             {/* Mobile list */}
             <div className="md:hidden divide-y divide-[var(--line)]">
-              {filteredRows.map((r) => (
-                <div key={r.id} className="p-3 flex items-start justify-between gap-2 min-w-0 overflow-hidden">
-                  <div className="min-w-0 flex-1 overflow-hidden">
-                    <div className="flex items-center gap-2 mb-0.5 min-w-0">
-                      <b className="font-mono text-xs text-ink truncate">{r.tool}</b>
-                      {renderResultBadge(r.result)}
+              {filteredRows.map((r) => {
+                const isDel = isDeleteTool(r.tool);
+                return (
+                  <div
+                    key={r.id}
+                    data-delete-row={isDel ? "true" : undefined}
+                    className={`p-3 flex items-start justify-between gap-2 min-w-0 overflow-hidden ${
+                      isDel ? "bg-danger-soft/35 border-l-[3px] border-l-danger" : ""
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1 overflow-hidden">
+                      <div className="flex items-center gap-1.5 mb-0.5 min-w-0 flex-wrap">
+                        <b
+                          className={`font-mono text-xs truncate ${
+                            isDel ? "text-danger-text" : "text-ink"
+                          }`}
+                        >
+                          {r.tool}
+                        </b>
+                        {isDel && (
+                          <span className="badge b-danger flex-shrink-0">
+                            {r.result === "ok" ? "deleted" : "delete"}
+                          </span>
+                        )}
+                        {renderResultBadge(r.result)}
+                      </div>
+                      <div
+                        className={`text-xs truncate block ${
+                          isDel ? "text-danger-text" : "text-ink-3"
+                        }`}
+                        title={`${r.keyName} · ${formatAuditTime(r.createdAt)} · ${r.summary}`}
+                      >
+                        {r.keyName} · {formatAuditTime(r.createdAt)} · {r.summary}
+                      </div>
                     </div>
-                    <div
-                      className="text-xs text-ink-3 truncate block"
-                      title={`${r.keyName} · ${formatAuditTime(r.createdAt)} · ${r.summary}`}
+                    <span
+                      className={`text-xs font-mono flex-shrink-0 ${
+                        isDel ? "text-danger-text" : "text-ink-3"
+                      }`}
                     >
-                      {r.keyName} · {formatAuditTime(r.createdAt)} · {r.summary}
-                    </div>
+                      {r.durationMs}ms
+                    </span>
                   </div>
-                  <span className="text-xs font-mono text-ink-3 flex-shrink-0">
-                    {r.durationMs}ms
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {hasMore && (

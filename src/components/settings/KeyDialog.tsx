@@ -4,11 +4,17 @@ import { useState } from "react";
 import { Scope } from "@/lib/schemas";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/Dialog";
 import {
-  Check,
   Copy,
   KeyRound,
   AlertTriangle,
 } from "lucide-react";
+import {
+  ConfirmDeleteScopesDialog,
+  DeleteScope,
+  ScopeSelector,
+  isDeleteScope,
+  toggleScopeWithRules,
+} from "./ScopeSelector";
 
 interface KeyDialogProps {
   open: boolean;
@@ -70,6 +76,7 @@ export function KeyDialog({ open, onClose, onCreated }: KeyDialogProps) {
   // Step 1 state
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState<Scope[]>(DEFAULT_SCOPES);
+  const [resetNonce, setResetNonce] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -80,6 +87,7 @@ export function KeyDialog({ open, onClose, onCreated }: KeyDialogProps) {
   const [copiedKey, setCopiedKey] = useState(false);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
   const [showConfirmClose, setShowConfirmClose] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const appUrl =
     typeof window !== "undefined"
@@ -89,6 +97,7 @@ export function KeyDialog({ open, onClose, onCreated }: KeyDialogProps) {
   function resetForm() {
     setName("");
     setScopes(DEFAULT_SCOPES);
+    setResetNonce((n) => n + 1);
     setLoading(false);
     setError(null);
     setCreatedSecret(null);
@@ -97,29 +106,24 @@ export function KeyDialog({ open, onClose, onCreated }: KeyDialogProps) {
     setCopiedKey(false);
     setCopiedSnippet(false);
     setShowConfirmClose(false);
+    setConfirmDeleteOpen(false);
   }
 
   function handleSelectPreset(presetName: string) {
     setName(presetName);
     if (AGENT_PRESETS[presetName]) {
-      setScopes(AGENT_PRESETS[presetName]);
+      // Presets never touch delete scopes (05 §7).
+      setScopes((prev) => [
+        ...AGENT_PRESETS[presetName],
+        ...prev.filter((s) => isDeleteScope(s)),
+      ]);
     }
   }
 
   // Write includes read (assertScope), so a key is never created write-only from here:
   // checking Write also checks that row's Read, and unchecking Read also unchecks Write.
   function toggleScope(scope: Scope) {
-    setScopes((prev) => {
-      const [family, level] = scope.split(":");
-      const read = `${family}:read` as Scope;
-      const write = `${family}:write` as Scope;
-      if (prev.includes(scope)) {
-        return prev.filter((s) => s !== scope && !(level === "read" && s === write));
-      }
-      const next = [...prev, scope];
-      if (level === "write" && !next.includes(read)) next.push(read);
-      return next;
-    });
+    setScopes((prev) => toggleScopeWithRules(prev, scope));
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -135,6 +139,17 @@ export function KeyDialog({ open, onClose, onCreated }: KeyDialogProps) {
       return;
     }
 
+    // Any delete scope needs an explicit confirm before the key is created.
+    if (scopes.some((s) => isDeleteScope(s))) {
+      setConfirmDeleteOpen(true);
+      return;
+    }
+
+    await createKey();
+  }
+
+  async function createKey() {
+    setError(null);
     setLoading(true);
     try {
       const res = await fetch("/api/keys", {
@@ -144,6 +159,7 @@ export function KeyDialog({ open, onClose, onCreated }: KeyDialogProps) {
       });
 
       const data = await res.json();
+      setConfirmDeleteOpen(false);
       if (!res.ok) {
         if (data.details?.reason === "duplicate_name") {
           setError(`You already have an active key named ${name.trim()}`);
@@ -161,6 +177,7 @@ export function KeyDialog({ open, onClose, onCreated }: KeyDialogProps) {
       setCreatedName(data.key.name);
       setLoading(false);
     } catch (err: unknown) {
+      setConfirmDeleteOpen(false);
       setError((err as Error).message || "Network error");
       setLoading(false);
     }
@@ -220,7 +237,7 @@ export function KeyDialog({ open, onClose, onCreated }: KeyDialogProps) {
   return (
     <>
       <Dialog
-        open={open && !showConfirmClose}
+        open={open && !showConfirmClose && !confirmDeleteOpen}
         onOpenChange={(isOpen) => {
           if (!isOpen) handleAttemptClose();
         }}
@@ -267,197 +284,13 @@ export function KeyDialog({ open, onClose, onCreated }: KeyDialogProps) {
                 </div>
               </div>
 
-              <div className="mb-4">
-                <div className="text-xs font-semibold text-ink-2 mb-2 uppercase tracking-wide">
-                  What can it do?
-                </div>
-                <div className="scope-grid">
-                  <div>Area</div>
-                  <div className="c">Read</div>
-                  <div className="c">Write</div>
-
-                  {/* Tasks */}
-                  <div>Tasks</div>
-                  <div className="c">
-                    <button
-                      type="button"
-                      onClick={() => toggleScope("tasks:read")}
-                      role="checkbox"
-                      aria-checked={scopes.includes("tasks:read")}
-                      aria-label="Tasks read scope"
-                      className={`check ${scopes.includes("tasks:read") ? "on" : ""}`}
-                    >
-                      {scopes.includes("tasks:read") && <Check className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-                  <div className="c">
-                    <button
-                      type="button"
-                      onClick={() => toggleScope("tasks:write")}
-                      role="checkbox"
-                      aria-checked={scopes.includes("tasks:write")}
-                      aria-label="Tasks write scope"
-                      className={`check ${scopes.includes("tasks:write") ? "on" : ""}`}
-                    >
-                      {scopes.includes("tasks:write") && <Check className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-
-                  {/* Trackers */}
-                  <div>Trackers</div>
-                  <div className="c">
-                    <button
-                      type="button"
-                      onClick={() => toggleScope("trackers:read")}
-                      role="checkbox"
-                      aria-checked={scopes.includes("trackers:read")}
-                      aria-label="Trackers read scope"
-                      className={`check ${scopes.includes("trackers:read") ? "on" : ""}`}
-                    >
-                      {scopes.includes("trackers:read") && <Check className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-                  <div className="c">
-                    <button
-                      type="button"
-                      onClick={() => toggleScope("trackers:write")}
-                      role="checkbox"
-                      aria-checked={scopes.includes("trackers:write")}
-                      aria-label="Trackers write scope"
-                      className={`check ${scopes.includes("trackers:write") ? "on" : ""}`}
-                    >
-                      {scopes.includes("trackers:write") && <Check className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-
-                  {/* Money */}
-                  <div>Money</div>
-                  <div className="c">
-                    <button
-                      type="button"
-                      onClick={() => toggleScope("money:read")}
-                      role="checkbox"
-                      aria-checked={scopes.includes("money:read")}
-                      aria-label="Money read scope"
-                      className={`check ${scopes.includes("money:read") ? "on" : ""}`}
-                    >
-                      {scopes.includes("money:read") && <Check className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-                  <div className="c">
-                    <button
-                      type="button"
-                      onClick={() => toggleScope("money:write")}
-                      role="checkbox"
-                      aria-checked={scopes.includes("money:write")}
-                      aria-label="Money write scope"
-                      className={`check ${scopes.includes("money:write") ? "on" : ""}`}
-                    >
-                      {scopes.includes("money:write") && <Check className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-
-                  {/* Renewals */}
-                  <div>Renewals</div>
-                  <div className="c">
-                    <button
-                      type="button"
-                      onClick={() => toggleScope("renewals:read")}
-                      role="checkbox"
-                      aria-checked={scopes.includes("renewals:read")}
-                      aria-label="Renewals read scope"
-                      className={`check ${scopes.includes("renewals:read") ? "on" : ""}`}
-                    >
-                      {scopes.includes("renewals:read") && <Check className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-                  <div className="c">
-                    <button
-                      type="button"
-                      onClick={() => toggleScope("renewals:write")}
-                      role="checkbox"
-                      aria-checked={scopes.includes("renewals:write")}
-                      aria-label="Renewals write scope"
-                      className={`check ${scopes.includes("renewals:write") ? "on" : ""}`}
-                    >
-                      {scopes.includes("renewals:write") && <Check className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-
-                  {/* Canvas / Notes */}
-                  <div>Canvas (Notes)</div>
-                  <div className="c">
-                    <button
-                      type="button"
-                      onClick={() => toggleScope("notes:read")}
-                      role="checkbox"
-                      aria-checked={scopes.includes("notes:read")}
-                      aria-label="Canvas notes read scope"
-                      className={`check ${scopes.includes("notes:read") ? "on" : ""}`}
-                    >
-                      {scopes.includes("notes:read") && <Check className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-                  <div className="c">
-                    <button
-                      type="button"
-                      onClick={() => toggleScope("notes:write")}
-                      role="checkbox"
-                      aria-checked={scopes.includes("notes:write")}
-                      aria-label="Canvas notes write scope"
-                      className={`check ${scopes.includes("notes:write") ? "on" : ""}`}
-                    >
-                      {scopes.includes("notes:write") && <Check className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-
-                  {/* Quick links */}
-                  <div>Quick links</div>
-                  <div className="c">
-                    <button
-                      type="button"
-                      onClick={() => toggleScope("links:read")}
-                      role="checkbox"
-                      aria-checked={scopes.includes("links:read")}
-                      aria-label="Quick links read scope"
-                      className={`check ${scopes.includes("links:read") ? "on" : ""}`}
-                    >
-                      {scopes.includes("links:read") && <Check className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-                  <div className="c">
-                    <button
-                      type="button"
-                      onClick={() => toggleScope("links:write")}
-                      role="checkbox"
-                      aria-checked={scopes.includes("links:write")}
-                      aria-label="Quick links write scope"
-                      className={`check ${scopes.includes("links:write") ? "on" : ""}`}
-                    >
-                      {scopes.includes("links:write") && <Check className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-
-                  {/* Activity log */}
-                  <div>Activity log</div>
-                  <div className="c">
-                    <button
-                      type="button"
-                      onClick={() => toggleScope("activity:read")}
-                      role="checkbox"
-                      aria-checked={scopes.includes("activity:read")}
-                      aria-label="Activity log read scope"
-                      className={`check ${scopes.includes("activity:read") ? "on" : ""}`}
-                    >
-                      {scopes.includes("activity:read") && <Check className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-                  <div className="c text-ink-3">—</div>
-                </div>
-                <p className="text-xs text-ink-3 mt-2">
-                  Agents can never delete anything.
-                </p>
-              </div>
+              <ScopeSelector
+                key={resetNonce}
+                scopes={scopes}
+                onToggle={toggleScope}
+                defaultDeleteExpanded={false}
+                disabled={loading}
+              />
 
               <div className="dialog-foot flex justify-end gap-2 pt-4 border-t border-[var(--line)]">
                 <button
@@ -550,6 +383,17 @@ export function KeyDialog({ open, onClose, onCreated }: KeyDialogProps) {
           )}
         </DialogContent>
       </Dialog>
+
+      <ConfirmDeleteScopesDialog
+        open={open && confirmDeleteOpen}
+        keyName={name.trim()}
+        scopes={scopes.filter((s): s is DeleteScope => isDeleteScope(s))}
+        confirmLabel="Allow & create"
+        busy={loading}
+        busyLabel="Creating…"
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={() => void createKey()}
+      />
 
       {/* Confirmation dialog before closing show-once key */}
       <Dialog

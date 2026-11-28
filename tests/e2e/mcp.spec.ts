@@ -4,6 +4,9 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { createTestAgentKey } from "../helpers/agent-key";
 import { resetUserData, getE2EUserId } from "../helpers/reset";
 import { getAdminClient } from "@/lib/supabase/admin";
+import { updateKeyScopes } from "@/lib/services/keys";
+import type { Ctx } from "@/lib/ctx";
+import type { Scope } from "@/lib/schemas";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function parseContent(res: any): any {
@@ -1101,5 +1104,201 @@ test.describe("MCP Server E2E (Streamable HTTP)", () => {
     expect(wExpense.summary).toHaveProperty("month");
     expect((await ok(writer, "settle_person", { personName: "Writer Pal" })).person.balance).toBe(0);
     await writer.close();
+  });
+
+  test("Case 11: V14 delete scopes (hidden by default, owner switches them on and off per key)", async ({ baseURL, request }) => {
+    test.setTimeout(180_000);
+    type ToolRes = { isError?: boolean; content?: Array<{ type: string; text?: string }> };
+    const textOf = (r: unknown) => (r as ToolRes).content?.[0]?.text ?? "";
+    const admin = getAdminClient();
+    const KEY = "V14 Muse";
+    const DELETE_TOOLS = [
+      "delete_task",
+      "delete_list",
+      "clear_done_in_list",
+      "delete_tracker",
+      "delete_tracker_item",
+      "delete_money_entry",
+      "delete_person",
+      "delete_expense",
+      "delete_payment_todo",
+      "delete_renewal",
+      "delete_link",
+      "delete_note",
+    ];
+    const READ_WRITE: Scope[] = [
+      "tasks:read", "tasks:write", "trackers:read", "trackers:write", "money:read", "money:write",
+      "renewals:read", "renewals:write", "links:read", "links:write", "notes:read", "notes:write",
+      "activity:read",
+    ];
+    const ownerCtx: Ctx = { db: admin, userId: e2eUserId, actor: { type: "owner", email: "e2e" } };
+
+    // The owner route is owner-only: no session → 401.
+    const unauth = await request.patch(`${baseURL}/api/keys/00000000-0000-4000-8000-000000000000`, {
+      data: { scopes: ["money:delete"] },
+    });
+    expect(unauth.status()).toBe(401);
+
+    const secret = await createTestAgentKey(KEY, READ_WRITE); // every read + write scope (the Muse preset)
+    const { data: keyRow } = await admin
+      .from("api_keys")
+      .select("id")
+      .eq("user_id", e2eUserId)
+      .eq("name", KEY)
+      .single();
+    const keyId = keyRow!.id as string;
+
+    const client = new Client({ name: "v14-client", version: "1.0.0" });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`${baseURL}/api/mcp`), {
+        requestInit: { headers: { Authorization: `Bearer ${secret}` } },
+      })
+    );
+    const toolNames = async () => (await client.listTools()).tools.map((t) => t.name);
+    const ok = async (name: string, args: Record<string, unknown> = {}) => {
+      const res = await client.callTool({ name, arguments: args });
+      expect(res.isError, `${name}: ${textOf(res)}`).toBeFalsy();
+      return parseContent(res);
+    };
+    const blocked = async (name: string, args: Record<string, unknown>) => {
+      try {
+        const r = await client.callTool({ name, arguments: args });
+        return r.isError === true;
+      } catch {
+        return true;
+      }
+    };
+    const expenseIds = async () =>
+      ((await admin.from("expenses").select("id").eq("user_id", e2eUserId)).data || []).map((r) => r.id);
+
+    // 1. No delete scope: none of the 12 delete tools is listed, and calling one deletes nothing.
+    let names = await toolNames();
+    for (const t of DELETE_TOOLS) expect(names).not.toContain(t);
+    const keep = (await ok("add_expense", { amount: 80, category: "transport" })).expense;
+    const gone = (await ok("add_expense", { amount: 120, category: "food", note: "biryani" })).expense;
+    expect(await blocked("delete_expense", { expenseId: gone.id })).toBe(true);
+    expect((await expenseIds()).sort()).toEqual([keep.id, gone.id].sort());
+
+    // 2. Owner switches money:delete on (the PATCH /api/keys/[id] service) → the very next call sees it.
+    await updateKeyScopes(ownerCtx, keyId, { scopes: [...READ_WRITE, "money:delete"] });
+    names = await toolNames();
+    for (const t of ["delete_money_entry", "delete_person", "delete_expense", "delete_payment_todo"]) {
+      expect(names).toContain(t);
+    }
+    for (const t of ["delete_task", "delete_note", "delete_link", "delete_renewal", "delete_tracker"]) {
+      expect(names).not.toContain(t);
+    }
+    const del = await ok("delete_expense", { expenseId: gone.id });
+    expect(del.deleted).toMatchObject({ id: gone.id, amount: 120, category: "food", note: "biryani" });
+    expect(await expenseIds()).toEqual([keep.id]); // exactly that row
+    const again = await client.callTool({ name: "delete_expense", arguments: { expenseId: gone.id } });
+    expect(again.isError).toBe(true);
+    expect(textOf(again)).toMatch(/^not_found:/);
+    const { data: auditRows } = await admin
+      .from("agent_audit")
+      .select("summary")
+      .eq("user_id", e2eUserId)
+      .eq("tool", "delete_expense")
+      .eq("result", "ok");
+    expect(auditRows?.map((r) => r.summary)).toEqual(['delete_expense ৳120 food "biryani"']);
+
+    // 3. Owner switches it off again → the next call can't see or use it.
+    await updateKeyScopes(ownerCtx, keyId, { scopes: READ_WRITE });
+    expect(await toolNames()).not.toContain("delete_expense");
+    expect(await blocked("delete_expense", { expenseId: keep.id })).toBe(true);
+    expect(await expenseIds()).toEqual([keep.id]);
+
+    // 4. One delete tool per family, with every delete scope on.
+    await updateKeyScopes(ownerCtx, keyId, {
+      scopes: [...READ_WRITE, "tasks:delete", "trackers:delete", "money:delete", "renewals:delete", "links:delete", "notes:delete"],
+    });
+    names = await toolNames();
+    for (const t of DELETE_TOOLS) expect(names).toContain(t);
+
+    const task = await ok("add_task", { title: "V14 throwaway" });
+    expect((await ok("delete_task", { taskId: task.id })).deleted.title).toBe("V14 throwaway");
+    const missing = await client.callTool({ name: "delete_task", arguments: { taskId: task.id } });
+    expect(textOf(missing)).toMatch(/^not_found:/);
+
+    await ok("create_list", { name: "V14 List" });
+    const doneItem = await ok("add_list_item", { list: "V14 List", title: "Done one" });
+    await ok("add_list_item", { list: "V14 List", title: "Open one" });
+    await ok("complete_task", { taskId: doneItem.id });
+    const cleared = await ok("clear_done_in_list", { list: "v14 list" });
+    expect(cleared.deleted).toBe(1);
+    expect(cleared.list.name).toBe("V14 List");
+    expect((await ok("delete_list", { list: "V14 List" })).deleted).toMatchObject({ name: "V14 List", items: 1 });
+
+    const tracker = await ok("create_tracker", { name: "V14 Tracker", items: [{ title: "A" }, { title: "B" }] });
+    const trackerFull = await ok("get_tracker", { trackerId: tracker.id });
+    const trackerItems: { id: string; title: string }[] = trackerFull.groups.flatMap(
+      (g: { items: { id: string; title: string }[] }) => g.items
+    );
+    const itemA = trackerItems.find((i) => i.title === "A")!;
+    expect((await ok("delete_tracker_item", { itemId: itemA.id })).deleted.title).toBe("A");
+    expect((await ok("delete_tracker", { trackerId: tracker.id })).deleted).toMatchObject({ name: "V14 Tracker", items: 1 });
+
+    const { entry } = await ok("add_money_entry", { personName: "V14 Pal", kind: "lent", amount: 300, note: "tea" });
+    await ok("add_money_entry", { personName: "V14 Pal", kind: "lent", amount: 50 });
+    expect((await ok("delete_money_entry", { entryId: entry.id })).deleted).toMatchObject({ personName: "V14 Pal", amount: 300 });
+    expect((await ok("delete_person", { personName: "v14 pal" })).deleted).toMatchObject({ name: "V14 Pal", entries: 1 });
+    const todo = await ok("add_payment_todo", { title: "V14 Gift", amount: 500 });
+    expect((await ok("delete_payment_todo", { todoId: todo.id })).deleted).toMatchObject({ title: "V14 Gift", amount: 500 });
+
+    const renewal = await ok("add_renewal", {
+      name: "V14 Hosting",
+      category: "hosting",
+      amount: 5,
+      currency: "USD",
+      cycle: "monthly",
+      renewsOn: "2026-12-30",
+    });
+    expect((await ok("delete_renewal", { renewalId: renewal.id })).deleted.name).toBe("V14 Hosting");
+
+    const link = await ok("add_link", { title: "V14 Link", url: "https://example.com/v14" });
+    expect((await ok("delete_link", { linkId: link.id })).deleted.title).toBe("V14 Link");
+
+    await ok("create_note", { title: "V14 Parent", markdown: "# Top" });
+    await ok("create_note", { title: "V14 Child", markdown: "child", parent: "V14 Parent" });
+    expect((await ok("delete_note", { note: "V14 Parent" })).deleted).toMatchObject({
+      title: "V14 Parent",
+      path: "V14 Parent",
+      subPages: 1,
+    });
+
+    // Nothing of these is left, the first expense is untouched, and the Activity log says what went.
+    for (const table of ["tasks", "task_lists", "trackers", "tracker_items", "people", "iou_entries", "payment_todos", "renewals", "links", "notes"] as const) {
+      const { data } = await admin.from(table).select("id").eq("user_id", e2eUserId);
+      expect(data, table).toHaveLength(0);
+    }
+    expect(await expenseIds()).toEqual([keep.id]);
+    const { data: deleteRows } = await admin
+      .from("agent_audit")
+      .select("summary")
+      .eq("user_id", e2eUserId)
+      .eq("result", "ok")
+      .in("tool", DELETE_TOOLS);
+    const summaries = (deleteRows || []).map((r) => r.summary);
+    for (const s of [
+      'delete_task "V14 throwaway"',
+      'clear_done_in_list "V14 List" (1 done)',
+      'delete_list "V14 List" (1 item)',
+      'delete_tracker_item "A"',
+      'delete_tracker "V14 Tracker" (1 item)',
+      'delete_money_entry V14 Pal lent ৳300 "tea"',
+      'delete_person "V14 Pal" (1 entry)',
+      'delete_payment_todo "V14 Gift" ৳500',
+      'delete_renewal "V14 Hosting"',
+      'delete_link "V14 Link"',
+      'delete_note "V14 Parent" (+1 sub-page)',
+    ]) {
+      expect(summaries).toContain(s);
+    }
+
+    // get_activity shows the delete rows to this key (it holds scopes of every family).
+    const activity = await ok("get_activity", { limit: 100 });
+    expect(activity.entries.some((e: { tool: string }) => e.tool === "delete_note")).toBe(true);
+
+    await client.close();
   });
 });

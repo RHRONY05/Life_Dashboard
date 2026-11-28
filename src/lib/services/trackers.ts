@@ -363,12 +363,19 @@ export async function updateTracker(
   };
 }
 
-export async function deleteTracker(ctx: Ctx, id: string): Promise<void> {
-  assertScope(ctx, "trackers:write");
+/**
+ * Deletes a tracker and all its items (DELETE /api/trackers/[id], agent tool delete_tracker).
+ * Linked board tasks stay, unlinked. Needs `trackers:delete`. Returns the name and item count.
+ */
+export async function deleteTracker(
+  ctx: Ctx,
+  id: string
+): Promise<{ id: string; name: string; items: number }> {
+  assertScope(ctx, "trackers:delete");
 
   const { data: tracker, error: fetchErr } = await ctx.db
     .from("trackers")
-    .select("id")
+    .select("id, name")
     .eq("user_id", ctx.userId)
     .eq("id", id)
     .maybeSingle();
@@ -401,6 +408,7 @@ export async function deleteTracker(ctx: Ctx, id: string): Promise<void> {
     .eq("id", id);
 
   if (delErr) throw delErr;
+  return { id: tracker.id, name: tracker.name, items: itemIds.length };
 }
 
 export async function addTrackerItems(
@@ -572,15 +580,19 @@ export async function updateTrackerItem(
   };
 }
 
+/**
+ * Deletes one tracker item (DELETE /api/tracker-items/[id], agent tool delete_tracker_item).
+ * A linked board task stays, unlinked. Needs `trackers:delete`. Returns what was deleted.
+ */
 export async function deleteTrackerItem(
   ctx: Ctx,
   itemId: string
-): Promise<void> {
-  assertScope(ctx, "trackers:write");
+): Promise<{ id: string; title: string; trackerId: string }> {
+  assertScope(ctx, "trackers:delete");
 
   const { data: item, error: fetchErr } = await ctx.db
     .from("tracker_items")
-    .select("id")
+    .select("id, title, tracker_id")
     .eq("user_id", ctx.userId)
     .eq("id", itemId)
     .maybeSingle();
@@ -604,6 +616,7 @@ export async function deleteTrackerItem(
     .eq("id", itemId);
 
   if (delErr) throw delErr;
+  return { id: item.id, title: item.title, trackerId: item.tracker_id };
 }
 
 export async function scheduleTrackerItem(

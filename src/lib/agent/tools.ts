@@ -47,8 +47,9 @@ import {
   createTask,
   updateTask,
   moveUnfinished,
+  deleteTask,
 } from "@/lib/services/tasks";
-import { getLists, createList, updateList } from "@/lib/services/lists";
+import { getLists, createList, updateList, deleteList, clearDone } from "@/lib/services/lists";
 import {
   listTrackers,
   getTracker,
@@ -57,6 +58,8 @@ import {
   addTrackerItems,
   updateTrackerItem,
   scheduleTrackerItem,
+  deleteTracker,
+  deleteTrackerItem,
 } from "@/lib/services/trackers";
 import {
   getMoneyOverview,
@@ -67,6 +70,8 @@ import {
   settlePerson,
   renamePerson,
   importIous,
+  deleteEntry,
+  deletePerson,
 } from "@/lib/services/money";
 import {
   getSpendingSummary,
@@ -74,6 +79,7 @@ import {
   listMonthExpenses,
   updateExpense,
   setBudget,
+  deleteExpenseRow,
 } from "@/lib/services/spending";
 import { listActivity } from "@/lib/services/audit";
 import {
@@ -82,6 +88,7 @@ import {
   markPaymentPaid,
   updatePaymentTodo,
   undoPaymentPaid,
+  deletePaymentTodo,
 } from "@/lib/services/payment-todos";
 import {
   listRenewals,
@@ -89,8 +96,9 @@ import {
   updateRenewal,
   markRenewed,
   markEnded,
+  deleteRenewal,
 } from "@/lib/services/renewals";
-import { listLinks, createLink, updateLink } from "@/lib/services/links";
+import { listLinks, createLink, updateLink, deleteLink } from "@/lib/services/links";
 import {
   listNotesTree,
   getNoteForAgent,
@@ -98,6 +106,7 @@ import {
   appendToNote,
   replaceNoteSection,
   updateNoteForAgent,
+  deleteNoteForAgent,
 } from "@/lib/services/notes";
 
 // Finds a person by id or by exact (case-insensitive) name; the name lookup never uses wildcards.
@@ -120,6 +129,11 @@ async function resolvePersonId(ctx: Ctx, nameOrId: string): Promise<string> {
 
 // Finds one of Rony's lists by id or by exact (case-insensitive) name; the name lookup never uses wildcards.
 async function resolveListId(ctx: Ctx, list: string): Promise<string> {
+  return (await resolveList(ctx, list)).id;
+}
+
+// The same lookup, returning the list's id and name (the delete tools report the name).
+async function resolveList(ctx: Ctx, list: string): Promise<{ id: string; name: string }> {
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(list);
   let query = ctx.db.from("task_lists").select("id, name").eq("user_id", ctx.userId);
   if (isUuid) {
@@ -133,8 +147,12 @@ async function resolveListId(ctx: Ctx, list: string): Promise<string> {
   if (!listRow) {
     throw new NotFoundError(`No list found matching '${list}'`);
   }
-  return listRow.id;
+  return { id: listRow.id, name: listRow.name };
 }
+
+// The last sentence of every delete tool's description (05 §4).
+const DELETE_WARNING =
+  "This is permanent and cannot be undone: only do it when Rony has clearly asked you to delete this.";
 
 // The input of add_task, and one item of add_tasks.
 const AddTaskInput = z.object({
@@ -1458,6 +1476,243 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
         return runTool(ctx, "update_link", "links:write", schema, args, async (a) => {
           const { linkId, ...fields } = a;
           return updateLink(ctx, linkId, fields);
+        });
+      }
+    );
+  }
+
+  // ───────────── V14: delete tools (only with the family's :delete scope) ─────────────
+  // Delete scopes are never on by default or in a preset; Rony switches them on per key
+  // (PATCH /api/keys/[id]). Each tool calls the same service as the owner DELETE route and
+  // returns { deleted: … } so the audit summary says WHAT was deleted (07 §6).
+
+  // 57. delete_task (tasks:delete) — DELETE /api/tasks/[id]
+  if (hasScope("tasks:delete")) {
+    const schema = z.object({ taskId: z.string().uuid() });
+    server.registerTool(
+      "delete_task",
+      {
+        description:
+          `Permanently deletes one task (on a day or in a list). A linked tracker item is not changed. Task ids come from get_board, list_tasks or get_lists. ${DELETE_WARNING}`,
+        inputSchema: permissiveInput("delete_task", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "delete_task", "tasks:delete", schema, args, async (a) => {
+          const deleted = await deleteTask(ctx, a.taskId);
+          if (!deleted) throw new NotFoundError(`no task with id ${a.taskId} (use get_board to find ids)`);
+          return { deleted };
+        });
+      }
+    );
+  }
+
+  // 58. delete_list (tasks:delete) — DELETE /api/lists/[id] (its items are deleted too)
+  if (hasScope("tasks:delete")) {
+    const schema = z.object({ list: z.string().min(1) });
+    server.registerTool(
+      "delete_list",
+      {
+        description:
+          `Permanently deletes one of Rony's lists, found by name (case-insensitive) or id, together with every item in it, open and done. To keep items, move them out first with move_task or move_to_list. ${DELETE_WARNING}`,
+        inputSchema: permissiveInput("delete_list", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "delete_list", "tasks:delete", schema, args, async (a) => {
+          const deleted = await deleteList(ctx, (await resolveList(ctx, a.list)).id);
+          if (!deleted) throw new NotFoundError(`No list found matching '${a.list}'`);
+          return { deleted };
+        });
+      }
+    );
+  }
+
+  // 59. clear_done_in_list (tasks:delete) — POST /api/lists/[id]/clear-done
+  if (hasScope("tasks:delete")) {
+    const schema = z.object({ list: z.string().min(1) });
+    server.registerTool(
+      "clear_done_in_list",
+      {
+        description:
+          `Permanently deletes the done items of one of Rony's lists, like the 'Clear done' button; the list and its open items stay. Found by name (case-insensitive) or id. Returns how many were deleted. ${DELETE_WARNING}`,
+        inputSchema: permissiveInput("clear_done_in_list", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "clear_done_in_list", "tasks:delete", schema, args, async (a) => {
+          const list = await resolveList(ctx, a.list);
+          const { deleted } = await clearDone(ctx, list.id);
+          return { list, deleted };
+        });
+      }
+    );
+  }
+
+  // 60. delete_tracker (trackers:delete) — DELETE /api/trackers/[id]
+  if (hasScope("trackers:delete")) {
+    const schema = z.object({ trackerId: z.string().uuid() });
+    server.registerTool(
+      "delete_tracker",
+      {
+        description:
+          `Permanently deletes a tracker and all its items. Board tasks scheduled from it stay, unlinked. To hide a tracker instead, use update_tracker with archived: true. Tracker ids come from list_trackers. ${DELETE_WARNING}`,
+        inputSchema: permissiveInput("delete_tracker", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "delete_tracker", "trackers:delete", schema, args, async (a) => {
+          return { deleted: await deleteTracker(ctx, a.trackerId) };
+        });
+      }
+    );
+  }
+
+  // 61. delete_tracker_item (trackers:delete) — DELETE /api/tracker-items/[id]
+  if (hasScope("trackers:delete")) {
+    const schema = z.object({ itemId: z.string().uuid() });
+    server.registerTool(
+      "delete_tracker_item",
+      {
+        description:
+          `Permanently deletes one tracker item. A board task scheduled from it stays, unlinked. To skip an item instead, use set_item_status with skipped. Item ids come from get_tracker. ${DELETE_WARNING}`,
+        inputSchema: permissiveInput("delete_tracker_item", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "delete_tracker_item", "trackers:delete", schema, args, async (a) => {
+          return { deleted: await deleteTrackerItem(ctx, a.itemId) };
+        });
+      }
+    );
+  }
+
+  // 62. delete_money_entry (money:delete) — DELETE /api/money/entries/[id]
+  if (hasScope("money:delete")) {
+    const schema = z.object({ entryId: z.string().uuid() });
+    server.registerTool(
+      "delete_money_entry",
+      {
+        description:
+          `Permanently deletes one money entry with a person, so their balance changes by that amount. To fix an entry instead, use update_money_entry. Entry ids come from get_person_history. ${DELETE_WARNING}`,
+        inputSchema: permissiveInput("delete_money_entry", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "delete_money_entry", "money:delete", schema, args, async (a) => {
+          const deleted = await deleteEntry(ctx, a.entryId);
+          if (!deleted) throw new NotFoundError(`no money entry with id ${a.entryId} (use get_person_history to find ids)`);
+          return { deleted };
+        });
+      }
+    );
+  }
+
+  // 63. delete_person (money:delete) — DELETE /api/money/people/[id] (their entries are deleted too)
+  if (hasScope("money:delete")) {
+    const schema = z.object({ personName: z.string().trim().min(1).max(60) });
+    server.registerTool(
+      "delete_person",
+      {
+        description:
+          `Permanently deletes a person from the money ledger, found by name (case-insensitive) or id, together with ALL their money entries. To square up instead, use settle_person. ${DELETE_WARNING}`,
+        inputSchema: permissiveInput("delete_person", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "delete_person", "money:delete", schema, args, async (a) => {
+          const deleted = await deletePerson(ctx, await resolvePersonId(ctx, a.personName));
+          if (!deleted) throw new NotFoundError(`No person found named '${a.personName}'`);
+          return { deleted };
+        });
+      }
+    );
+  }
+
+  // 64. delete_expense (money:delete) — DELETE /api/spending/[id]
+  if (hasScope("money:delete")) {
+    const schema = z.object({ expenseId: z.string().uuid() });
+    server.registerTool(
+      "delete_expense",
+      {
+        description:
+          `Permanently deletes one expense from Rony's spending. To fix one instead, use update_expense; to undo a mark_payment_paid, use undo_payment_paid. Expense ids come from list_expenses. ${DELETE_WARNING}`,
+        inputSchema: permissiveInput("delete_expense", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "delete_expense", "money:delete", schema, args, async (a) => {
+          const deleted = await deleteExpenseRow(ctx, a.expenseId);
+          if (!deleted) throw new NotFoundError(`no expense with id ${a.expenseId} (use list_expenses to find ids)`);
+          return { deleted };
+        });
+      }
+    );
+  }
+
+  // 65. delete_payment_todo (money:delete) — DELETE /api/payment-todos/[id]
+  if (hasScope("money:delete")) {
+    const schema = z.object({ todoId: z.string().uuid() });
+    server.registerTool(
+      "delete_payment_todo",
+      {
+        description:
+          `Permanently deletes a promised payment, open or paid. Spending it already logged stays (use undo_payment_paid to remove that). Ids come from list_payment_todos. ${DELETE_WARNING}`,
+        inputSchema: permissiveInput("delete_payment_todo", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "delete_payment_todo", "money:delete", schema, args, async (a) => {
+          const deleted = await deletePaymentTodo(ctx, a.todoId);
+          if (!deleted) throw new NotFoundError(`no payment with id ${a.todoId} (use list_payment_todos to find ids)`);
+          return { deleted };
+        });
+      }
+    );
+  }
+
+  // 66. delete_renewal (renewals:delete) — DELETE /api/renewals/[id]
+  if (hasScope("renewals:delete")) {
+    const schema = z.object({ renewalId: z.string().uuid() });
+    server.registerTool(
+      "delete_renewal",
+      {
+        description:
+          `Permanently deletes a subscription, hosting plan, domain or credit, with its reminders. For one that was cancelled or expired, use mark_ended instead. Renewal ids come from list_renewals. ${DELETE_WARNING}`,
+        inputSchema: permissiveInput("delete_renewal", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "delete_renewal", "renewals:delete", schema, args, async (a) => {
+          const deleted = await deleteRenewal(ctx, a.renewalId);
+          if (!deleted) throw new NotFoundError(`no renewal with id ${a.renewalId} (use list_renewals to find ids)`);
+          return { deleted };
+        });
+      }
+    );
+  }
+
+  // 67. delete_link (links:delete) — DELETE /api/links/[id]
+  if (hasScope("links:delete")) {
+    const schema = z.object({ linkId: z.string().uuid() });
+    server.registerTool(
+      "delete_link",
+      {
+        description:
+          `Permanently deletes a quick link. Link ids come from list_links. ${DELETE_WARNING}`,
+        inputSchema: permissiveInput("delete_link", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "delete_link", "links:delete", schema, args, async (a) => {
+          return { deleted: await deleteLink(ctx, a.linkId) };
+        });
+      }
+    );
+  }
+
+  // 68. delete_note (notes:delete) — DELETE /api/notes/[id] (its sub-pages are deleted too)
+  if (hasScope("notes:delete")) {
+    const schema = AgentGetNoteSchema;
+    server.registerTool(
+      "delete_note",
+      {
+        description:
+          `Permanently deletes a Canvas page, found by id, path ('DevTools / Backend tips') or title (case-insensitive), together with ALL its sub-pages and their images. Check children with get_note first and tell Rony what will go. Rony's undo of agent edits cannot bring it back. ${DELETE_WARNING}`,
+        inputSchema: permissiveInput("delete_note", schema),
+      },
+      async (args) => {
+        return runTool(ctx, "delete_note", "notes:delete", schema, args, async (a) => {
+          return { deleted: await deleteNoteForAgent(ctx, a.note) };
         });
       }
     );

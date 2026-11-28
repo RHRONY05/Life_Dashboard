@@ -225,23 +225,30 @@ export async function updatePaymentTodo(
 }
 
 /**
- * Deletes a payment todo. The linked expense (if any) remains per 04-API.md.
+ * Deletes a payment todo. The linked expense (if any) remains per 04-API.md. Needs
+ * `money:delete`. Returns what was deleted, or null when there was no such todo (the owner route
+ * stays 204 either way). (undoPaymentPaid removes its own rows inline and needs only money:write.)
  */
 export async function deletePaymentTodo(
   ctx: Ctx,
   id: string
-): Promise<void> {
-  assertScope(ctx, "money:write");
+): Promise<{ id: string; title: string; amount: number; paidOn: string | null } | null> {
+  assertScope(ctx, "money:delete");
 
-  const { error } = await ctx.db
+  const { data, error } = await ctx.db
     .from("payment_todos")
     .delete()
     .eq("id", id)
-    .eq("user_id", ctx.userId);
+    .eq("user_id", ctx.userId)
+    .select("id, title, amount_bdt, paid_on")
+    .maybeSingle();
 
   if (error) {
     throw new Error(`Failed to delete payment todo: ${error.message}`);
   }
+  return data
+    ? { id: data.id, title: data.title, amount: data.amount_bdt, paidOn: data.paid_on }
+    : null;
 }
 
 /**

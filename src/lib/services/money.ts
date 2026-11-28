@@ -273,21 +273,65 @@ export async function createEntry(
   };
 }
 
+/** What delete_money_entry / DELETE /api/money/entries/[id] removed (for the audit summary). */
+export interface DeletedEntry {
+  id: string;
+  personId: string;
+  personName: string;
+  kind: string;
+  amount: number;
+  note: string | null;
+  occurredOn: string;
+}
+
+/**
+ * Deletes one money entry. Needs `money:delete`. Returns what was deleted (with the person's
+ * name), or null when there was no such entry (the owner route stays 204 either way).
+ */
 export async function deleteEntry(
   ctx: Ctx,
   entryId: string
-): Promise<void> {
-  assertScope(ctx, "money:write");
+): Promise<DeletedEntry | null> {
+  assertScope(ctx, "money:delete");
 
-  const { error } = await ctx.db
+  const { data: row, error: findErr } = await ctx.db
+    .from("iou_entries")
+    .select("id, person_id, kind, amount_bdt, note, occurred_on")
+    .eq("id", entryId)
+    .eq("user_id", ctx.userId)
+    .maybeSingle();
+  if (findErr) throw findErr;
+  if (!row) return null;
+
+  const { data: person } = await ctx.db
+    .from("people")
+    .select("name")
+    .eq("id", row.person_id)
+    .eq("user_id", ctx.userId)
+    .maybeSingle();
+
+  const { data: deleted, error } = await ctx.db
     .from("iou_entries")
     .delete()
     .eq("id", entryId)
-    .eq("user_id", ctx.userId);
+    .eq("user_id", ctx.userId)
+    .select("id")
+    .maybeSingle();
 
   if (error) {
     throw error;
   }
+  if (!deleted) return null;
+
+  return {
+    id: row.id,
+    personId: row.person_id,
+    personName: person?.name ?? "",
+    kind: row.kind,
+    amount: row.amount_bdt,
+    note: row.note,
+    occurredOn: row.occurred_on,
+  };
 }
 
 export async function updateEntry(
@@ -556,11 +600,32 @@ export async function renamePerson(
   return person;
 }
 
+/**
+ * Deletes a person and all their money entries (iou_entries.person_id cascades), as
+ * DELETE /api/money/people/[id] does. Needs `money:delete`. Returns the name and how many
+ * entries went with them, or null when there was no such person (the owner route stays 204).
+ */
 export async function deletePerson(
   ctx: Ctx,
   personId: string
-): Promise<void> {
-  assertScope(ctx, "money:write");
+): Promise<{ id: string; name: string; entries: number } | null> {
+  assertScope(ctx, "money:delete");
+
+  const { data: person, error: findErr } = await ctx.db
+    .from("people")
+    .select("id, name")
+    .eq("id", personId)
+    .eq("user_id", ctx.userId)
+    .maybeSingle();
+  if (findErr) throw findErr;
+  if (!person) return null;
+
+  const { count, error: countErr } = await ctx.db
+    .from("iou_entries")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", ctx.userId)
+    .eq("person_id", personId);
+  if (countErr) throw countErr;
 
   const { error } = await ctx.db
     .from("people")
@@ -571,6 +636,7 @@ export async function deletePerson(
   if (error) {
     throw error;
   }
+  return { id: person.id, name: person.name, entries: count ?? 0 };
 }
 
 export async function settlePerson(

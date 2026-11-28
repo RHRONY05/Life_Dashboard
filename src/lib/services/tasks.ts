@@ -422,16 +422,27 @@ export async function updateTask(
   return mapTask(data);
 }
 
-export async function deleteTask(ctx: Ctx, id: string): Promise<void> {
-  assertScope(ctx, "tasks:write");
+/**
+ * Deletes one task (DELETE /api/tasks/[id], agent tool delete_task). Needs `tasks:delete`.
+ * Returns what was deleted (for the audit summary), or null when there was no such task
+ * (the owner route stays idempotent: 204 either way).
+ */
+export async function deleteTask(
+  ctx: Ctx,
+  id: string
+): Promise<{ id: string; title: string } | null> {
+  assertScope(ctx, "tasks:delete");
 
-  const { error } = await ctx.db
+  const { data, error } = await ctx.db
     .from("tasks")
     .delete()
     .eq("id", id)
-    .eq("user_id", ctx.userId);
+    .eq("user_id", ctx.userId)
+    .select("id, title")
+    .maybeSingle();
 
   if (error) throw error;
+  return data ? { id: data.id, title: data.title } : null;
 }
 
 export async function moveUnfinished(

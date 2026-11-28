@@ -1,11 +1,12 @@
-import { Ctx } from "@/lib/ctx";
+import { Ctx, ScopeError } from "@/lib/ctx";
 import {
   ApiKeyDto,
   CreateKeyInput,
   CreateKeyResponseDto,
   Scope,
+  UpdateKeyScopesInput,
 } from "@/lib/schemas";
-import { ConflictError, NotFoundError } from "@/lib/errors";
+import { ConflictError, InvalidInputError, NotFoundError } from "@/lib/errors";
 import { generateKey, hashKey, keyPrefix } from "@/lib/domain/keys";
 
 interface RawApiKeyRow {
@@ -173,6 +174,64 @@ export async function revokeKey(ctx: Ctx, id: string): Promise<ApiKeyDto> {
 
   if (updateErr || !data) {
     throw new Error(`Failed to revoke API key: ${updateErr?.message}`);
+  }
+
+  return mapApiKeyRow(data as RawApiKeyRow);
+}
+
+/**
+ * Replaces the scopes of one ACTIVE key (PATCH /api/keys/[id], V14): this is how Rony switches a
+ * delete scope on or off. Owner only: an agent ctx gets ScopeError (keys are never an agent tool).
+ * The MCP route rebuilds the tool list from the key row on every request, so the change applies
+ * to the agent's very next call. Missing key → NotFoundError; revoked key → ConflictError("revoked").
+ * Never returns key_hash.
+ */
+export async function updateKeyScopes(
+  ctx: Ctx,
+  id: string,
+  input: UpdateKeyScopesInput
+): Promise<ApiKeyDto> {
+  if (ctx.actor.type !== "owner") {
+    throw new ScopeError("Only Rony can change a key's scopes");
+  }
+
+  const scopes = Array.from(new Set(input.scopes));
+  if (scopes.length === 0) {
+    throw new InvalidInputError("Select at least one scope");
+  }
+
+  const { data: existing, error: findErr } = await ctx.db
+    .from("api_keys")
+    .select("id, revoked_at")
+    .eq("id", id)
+    .eq("user_id", ctx.userId)
+    .maybeSingle();
+
+  if (findErr) {
+    throw new Error(`Failed to find API key: ${findErr.message}`);
+  }
+  if (!existing) {
+    throw new NotFoundError("API key not found");
+  }
+  if (existing.revoked_at !== null) {
+    throw new ConflictError("revoked", "This API key has been revoked.");
+  }
+
+  const { data, error: updateErr } = await ctx.db
+    .from("api_keys")
+    .update({ scopes })
+    .eq("id", id)
+    .eq("user_id", ctx.userId)
+    .is("revoked_at", null)
+    .select("id, name, prefix, scopes, created_at, last_used_at, revoked_at")
+    .maybeSingle();
+
+  if (updateErr) {
+    throw new Error(`Failed to update API key scopes: ${updateErr.message}`);
+  }
+  if (!data) {
+    // Revoked between the two queries.
+    throw new ConflictError("revoked", "This API key has been revoked.");
   }
 
   return mapApiKeyRow(data as RawApiKeyRow);

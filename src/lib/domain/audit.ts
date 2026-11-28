@@ -5,6 +5,112 @@
 const SENSITIVE_KEY_REGEX = /key|secret|token|password|authorization/i;
 
 /**
+ * The agent tools that permanently delete something (V14; each needs an `X:delete` scope).
+ * The Activity table shows their rows in red: `isDeleteTool(row.tool)`. Pure (no imports), so
+ * client components can use it; a unit test keeps it equal to the `:delete` tools in TOOL_SCOPE.
+ */
+export const DELETE_TOOLS = [
+  "delete_task",
+  "delete_list",
+  "clear_done_in_list",
+  "delete_tracker",
+  "delete_tracker_item",
+  "delete_money_entry",
+  "delete_person",
+  "delete_expense",
+  "delete_payment_todo",
+  "delete_renewal",
+  "delete_link",
+  "delete_note",
+] as const;
+
+export function isDeleteTool(tool: string): boolean {
+  return (DELETE_TOOLS as readonly string[]).includes(tool);
+}
+
+const KIND_LABEL: Record<string, string> = {
+  lent: "lent",
+  borrowed: "borrowed",
+  received: "paid back",
+  paid: "paid",
+};
+
+/** "1 item", "3 items", "1 entry", "2 entries". */
+function count(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** The first 8 characters of an id argument, for summaries of calls that failed. */
+function shortId(v: unknown): string {
+  return typeof v === "string" ? v.slice(0, 8) : "";
+}
+
+/**
+ * Summary of a delete tool call: WHAT was deleted (title / amount / person / path), read from the
+ * tool's `{ deleted }` result (07 §6). A failed call has no result, so it falls back to the argument.
+ */
+function summariseDelete(
+  tool: string,
+  args: Record<string, unknown>,
+  result?: Record<string, unknown> | null
+): string {
+  const d = (result?.deleted ?? null) as Record<string, unknown> | null;
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  const num = (v: unknown) => (typeof v === "number" ? v : 0);
+  const note = (v: unknown) => (typeof v === "string" && v ? ` "${v}"` : "");
+
+  switch (tool) {
+    case "delete_task":
+      return d ? `delete_task "${str(d.title)}"` : `delete_task ${shortId(args.taskId)}`;
+    case "delete_list":
+      return d
+        ? `delete_list "${str(d.name)}" (${count(num(d.items), "item", "items")})`
+        : `delete_list "${str(args.list)}"`;
+    case "clear_done_in_list": {
+      const list = result?.list as { name?: string } | undefined;
+      const name = list?.name || str(args.list);
+      return typeof result?.deleted === "number"
+        ? `clear_done_in_list "${name}" (${result.deleted} done)`
+        : `clear_done_in_list "${name}"`;
+    }
+    case "delete_tracker":
+      return d
+        ? `delete_tracker "${str(d.name)}" (${count(num(d.items), "item", "items")})`
+        : `delete_tracker ${shortId(args.trackerId)}`;
+    case "delete_tracker_item":
+      return d ? `delete_tracker_item "${str(d.title)}"` : `delete_tracker_item ${shortId(args.itemId)}`;
+    case "delete_money_entry": {
+      if (!d) return `delete_money_entry ${shortId(args.entryId)}`;
+      const kind = KIND_LABEL[str(d.kind)] ?? str(d.kind);
+      return `delete_money_entry ${str(d.personName)} ${kind} ৳${num(d.amount)}${note(d.note)}`;
+    }
+    case "delete_person":
+      return d
+        ? `delete_person "${str(d.name)}" (${count(num(d.entries), "entry", "entries")})`
+        : `delete_person "${str(args.personName)}"`;
+    case "delete_expense":
+      return d
+        ? `delete_expense ৳${num(d.amount)} ${str(d.category)}${note(d.note)}`
+        : `delete_expense ${shortId(args.expenseId)}`;
+    case "delete_payment_todo":
+      return d
+        ? `delete_payment_todo "${str(d.title)}" ৳${num(d.amount)}`
+        : `delete_payment_todo ${shortId(args.todoId)}`;
+    case "delete_renewal":
+      return d ? `delete_renewal "${str(d.name)}"` : `delete_renewal ${shortId(args.renewalId)}`;
+    case "delete_link":
+      return d ? `delete_link "${str(d.title)}"` : `delete_link ${shortId(args.linkId)}`;
+    case "delete_note": {
+      if (!d) return `delete_note "${str(args.note)}"`;
+      const sub = num(d.subPages);
+      return `delete_note "${str(d.path) || str(d.title)}"${sub > 0 ? ` (+${count(sub, "sub-page", "sub-pages")})` : ""}`;
+    }
+    default:
+      return tool;
+  }
+}
+
+/**
  * Sanitises tool arguments:
  * - Drops keys matching /key|secret|token|password|authorization/i
  * - Strings > 200 chars are cut to 200 chars and end with …
@@ -79,6 +185,11 @@ export function summarise(
   }
 
   let text = "";
+
+  if (isDeleteTool(tool)) {
+    text = summariseDelete(tool, args, result);
+    return text.length > 200 ? text.slice(0, 199) + "…" : text;
+  }
 
   switch (tool) {
     case "add_task":

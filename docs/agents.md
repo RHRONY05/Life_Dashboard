@@ -10,7 +10,7 @@ Life Dashboard exposes a remote Model Context Protocol (MCP) server at `/api/mcp
 - **Fallback / Vercel URL**: `https://life-rony.vercel.app/api/mcp`
 - **Protocol**: Model Context Protocol (MCP) standard over stateless Streamable HTTP.
 - **Authentication**: `Authorization: Bearer ld_<43_characters>`
-- **Safety Boundary**: Agents operate under scoped permissions and rate limits (120 calls/minute, 3,000 calls/day). Agents can do everything Rony does in the app except delete: there are no delete tools.
+- **Safety Boundary**: Agents operate under scoped permissions and rate limits (120 calls/minute, 3,000 calls/day). Agents can do everything Rony does in the app. Deleting needs a separate delete scope per area, which is never on by default and which Rony switches on or off per key (section 5).
 
 ---
 
@@ -68,13 +68,45 @@ Configure in your agent's settings or MCP connection manager:
 | **Antigravity** | Architecture, trackers, automation, system tasks | `tasks:read`, `tasks:write`, `trackers:read`, `trackers:write`, `renewals:read`, `renewals:write`, `money:read`, `links:read`, `activity:read` |
 | **Claude Code** | Terminal coding, task execution, tracker updates | `tasks:read`, `tasks:write`, `trackers:read`, `trackers:write`, `renewals:read`, `renewals:write`, `money:read`, `links:read`, `activity:read` |
 
+No preset includes a delete scope, not even Muse's. Delete is a separate, deliberate step (section 5).
+
 ---
 
-## 5. Agent Operating Rules & Best Practices
+## 5. Giving an Agent Delete Permission
+
+Each area has its own delete scope. A delete scope gives only the delete tools of that area: it does not give read or write, and read or write never give delete.
+
+| Delete scope | Tools it adds |
+|---|---|
+| `tasks:delete` | `delete_task`, `delete_list` (with every item in it), `clear_done_in_list` |
+| `trackers:delete` | `delete_tracker` (with all its items), `delete_tracker_item` |
+| `money:delete` | `delete_money_entry`, `delete_person` (with all their entries), `delete_expense`, `delete_payment_todo` |
+| `renewals:delete` | `delete_renewal` |
+| `links:delete` | `delete_link` |
+| `notes:delete` | `delete_note` (with all its sub-pages and images) |
+
+**How Rony switches it on (or off):**
+1. Open **Settings** → **API keys** and find the agent's key (e.g. Muse).
+2. Edit its scopes, tick the delete scope you want (they are in their own red "Allow deleting" group), and save. The same key keeps working: nothing to copy or paste again.
+3. The agent sees the new delete tools on its **next** request. Untick the scope and save to take the permission away; that also applies on the next request.
+
+Behind the scenes this is `PATCH /api/keys/[id]` with the key's new scope list (`.agent/04-API.md`). A revoked key can't be changed; make a new key instead.
+
+> **Safety warning.** Deletes are **permanent**: there is no Undo and no trash, and deleting a list, tracker, person or page also deletes everything inside it. Only give a delete scope to an agent you trust, only for the area it needs, and preferably only for as long as you need it. Tell the agent exactly what to delete. Every delete shows in **Settings → Activity** in red, with what was deleted (for example `delete_expense ৳120 food "biryani"`), so check it after the agent is done.
+
+Paste this line into the agent's instructions when you give it a delete scope:
+
+```text
+You may delete items in Rony's Life Dashboard only when Rony clearly asks you to delete that specific item. Deletes are permanent. Before deleting, look the item up (list/get tools) and name it back to Rony; for a list, tracker, person or page, also say what is inside it that will be deleted too.
+```
+
+---
+
+## 6. Agent Operating Rules & Best Practices
 
 1. **Call `whoami` First**: Verify which agent identity, permissions, and user ID you are operating under.
 2. **Never Invent IDs**: Always retrieve IDs from `get_board`, `list_tasks`, `get_tracker`, or `list_notes` before calling update tools.
-3. **No Delete Tools**: Agents have read and write tools, but no delete tools. If an item needs deletion, ask Rony to remove it manually in the UI.
+3. **Delete only when Rony clearly asks**: delete tools appear only if Rony gave your key a delete scope (section 5). Deletes are permanent (there is no undo). Without the scope, ask Rony to delete it in the app.
 4. **Dates are in Asia/Dhaka**: When scheduling or querying tasks, use calendar dates in `Asia/Dhaka` (`YYYY-MM-DD`). Never move tasks backwards into the past.
 5. **Rate Limits**: Requests are capped at 120 tool calls per rolling 60 seconds and 3,000 per rolling 24 hours. Cache board state where possible.
 6. **Use the batch tools**: `add_tasks` (up to 20 tasks) and `add_expenses` (up to 20 expenses) count as one call. Valid items are created in order; bad ones come back in `failed` with their index, so resend only those.
@@ -83,7 +115,7 @@ Configure in your agent's settings or MCP connection manager:
 
 ---
 
-## 6. Ready-to-Paste Routine: Muse's NeetCode 150 Routine
+## 7. Ready-to-Paste Routine: Muse's NeetCode 150 Routine
 
 Paste this prompt directly into Muse's system instructions or daily cron trigger:
 

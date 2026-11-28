@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { ApiKeyDto, AuditRowDto, LinkDto, Scope } from "@/lib/schemas";
 import { KeyTable } from "./KeyTable";
 import { KeyDialog } from "./KeyDialog";
+import { EditKeyDialog } from "./EditKeyDialog";
 import { AuditTable } from "./AuditTable";
 import { LinkDialog, renderLinkIcon } from "./LinkDialog";
 import { Dialog, DialogContent } from "@/components/ui/Dialog";
@@ -58,6 +59,8 @@ export function SettingsClient({
   // Keys state
   const [keys, setKeys] = useState<ApiKeyDto[]>(initialKeys);
   const [keyDialogOpen, setKeyDialogOpen] = useState(false);
+  const [keyToEdit, setKeyToEdit] = useState<ApiKeyDto | null>(null);
+  const [editDialogNonce, setEditDialogNonce] = useState(0);
   const [keyToRevoke, setKeyToRevoke] = useState<ApiKeyDto | null>(null);
   const [revoking, setRevoking] = useState(false);
 
@@ -74,6 +77,20 @@ export function SettingsClient({
       },
       ...prev,
     ]);
+  }
+
+  function handleKeyPermissionsSaved(updated: ApiKeyDto) {
+    setKeys((prev) => prev.map((k) => (k.id === updated.id ? updated : k)));
+  }
+
+  function handleKeyStale(stale: ApiKeyDto, reason: "revoked" | "missing") {
+    setKeys((prev) =>
+      reason === "missing"
+        ? prev.filter((k) => k.id !== stale.id)
+        : prev.map((k) =>
+            k.id === stale.id ? { ...k, revokedAt: new Date().toISOString() } : k
+          )
+    );
   }
 
   async function handleConfirmRevoke() {
@@ -279,7 +296,7 @@ export function SettingsClient({
             <div>
               <h2 className="text-lg md:text-xl font-bold text-ink">Agents</h2>
               <p className="text-xs text-ink-3 mt-0.5">
-                Agents connect to your MCP server with their own key. They can&apos;t delete anything.
+                Agents connect to your MCP server with their own key. Delete access is off by default and controlled per key.
               </p>
             </div>
             {/* Desktop New Key & Endpoint */}
@@ -304,15 +321,18 @@ export function SettingsClient({
                 New key
               </button>
             </div>
-            {/* Mobile New Key button right-aligned */}
-            <button
-              type="button"
-              onClick={() => setKeyDialogOpen(true)}
-              className="md:hidden btn btn-primary btn-sm flex items-center gap-1.5 flex-shrink-0"
-            >
-              <KeyRound className="w-3.5 h-3.5" />
-              New key
-            </button>
+            {/* Mobile New Key button right-aligned. The wrapper carries md:hidden because
+                .btn (ui.css, unlayered) sets display and would override it on the button. */}
+            <div className="md:hidden flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => setKeyDialogOpen(true)}
+                className="btn btn-primary btn-sm gap-1.5"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                New key
+              </button>
+            </div>
           </div>
 
           {/* Mobile full-width endpoint bar */}
@@ -332,6 +352,10 @@ export function SettingsClient({
 
           <KeyTable
             keys={keys}
+            onEditPermissions={(k) => {
+              setKeyToEdit(k);
+              setEditDialogNonce((n) => n + 1);
+            }}
             onRevoke={(k) => setKeyToRevoke(k)}
             onNewKey={() => setKeyDialogOpen(true)}
           />
@@ -459,6 +483,15 @@ export function SettingsClient({
         open={keyDialogOpen}
         onClose={() => setKeyDialogOpen(false)}
         onCreated={handleKeyCreated}
+      />
+
+      {/* Edit Key Permissions Dialog */}
+      <EditKeyDialog
+        key={keyToEdit ? `${keyToEdit.id}-${editDialogNonce}` : "closed"}
+        apiKey={keyToEdit}
+        onClose={() => setKeyToEdit(null)}
+        onSaved={handleKeyPermissionsSaved}
+        onStale={handleKeyStale}
       />
 
       {/* Revoke confirmation dialog */}

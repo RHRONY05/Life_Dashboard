@@ -209,7 +209,11 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx) {
     server.tool("add_task", "Adds a task to Today or Tomorrow.", AddTaskSchema.shape, ...);
   }
 
-  // Agents get NO delete tools! (complete_task is allowed, delete_task is not)
+  // Delete tools exist only behind opt-in *:delete scopes (V14): never on by default,
+  // Rony switches them on per key. A tasks:write key gets complete_task, not delete_task.
+  if (scopes.has("tasks:delete")) {
+    server.tool("delete_task", "Permanently deletes one task. ... only when Rony clearly asked.", ...);
+  }
 }
 ```
 

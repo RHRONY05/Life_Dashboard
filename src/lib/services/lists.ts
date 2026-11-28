@@ -282,8 +282,32 @@ async function getListDetails(ctx: Ctx, listRow: ListRow): Promise<TaskListDto> 
   };
 }
 
-export async function deleteList(ctx: Ctx, id: string): Promise<void> {
-  assertScope(ctx, "tasks:write");
+/**
+ * Deletes a list and every item in it (open and done; tasks.list_id cascades), as
+ * DELETE /api/lists/[id] does. Needs `tasks:delete`. Returns the list's name and how many items
+ * went with it, or null when there was no such list (the owner route stays 204 either way).
+ */
+export async function deleteList(
+  ctx: Ctx,
+  id: string
+): Promise<{ id: string; name: string; items: number } | null> {
+  assertScope(ctx, "tasks:delete");
+
+  const { data: list, error: findErr } = await ctx.db
+    .from("task_lists")
+    .select("id, name")
+    .eq("id", id)
+    .eq("user_id", ctx.userId)
+    .maybeSingle();
+  if (findErr) throw findErr;
+  if (!list) return null;
+
+  const { count, error: countErr } = await ctx.db
+    .from("tasks")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", ctx.userId)
+    .eq("list_id", id);
+  if (countErr) throw countErr;
 
   const { error } = await ctx.db
     .from("task_lists")
@@ -292,13 +316,15 @@ export async function deleteList(ctx: Ctx, id: string): Promise<void> {
     .eq("user_id", ctx.userId);
 
   if (error) throw error;
+  return { id: list.id, name: list.name, items: count ?? 0 };
 }
 
+/** Deletes the done items of one list (POST /api/lists/[id]/clear-done). Needs `tasks:delete`. */
 export async function clearDone(
   ctx: Ctx,
   id: string
 ): Promise<{ deleted: number }> {
-  assertScope(ctx, "tasks:write");
+  assertScope(ctx, "tasks:delete");
 
   // Check list exists
   const { data: listExists } = await ctx.db
