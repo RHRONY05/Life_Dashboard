@@ -107,3 +107,15 @@ Scores before and after adding `tests/unit/mutation-kills.test.ts` targeting the
 ## Scripts in package.json
 `test`, `test:unit`, `test:mutation`, `test:int`, `test:e2e`, `test:all` (= typecheck + lint + test + test:int + test:e2e).
 Dev dependencies allowed: `@playwright/test`, `@axe-core/playwright`, `@types/nodemailer`, `fast-check`, `@stryker-mutator/core`, `@stryker-mutator/vitest-runner` (the MCP SDK is already a dependency).
+
+## DAST Security Scan (OWASP ZAP Baseline)
+Passive-only black-box scan (spider + passive rules, no active attacks, no login) via Docker against production (`https://dashboard.rhrony05.me` and `/login`). Write outputs to `reports/zap/` (git-ignored):
+```bash
+mkdir -p reports/zap
+docker run --rm -v "$(pwd)/reports/zap:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+  zap-baseline.py -t https://dashboard.rhrony05.me -r zap-report.html -J zap-report.json -m 2
+docker run --rm -v "$(pwd)/reports/zap:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+  zap-baseline.py -t https://dashboard.rhrony05.me/login -r zap-login-report.html -J zap-login-report.json -m 2
+```
+*(In PowerShell on Windows, use `${PWD}/reports/zap:/zap/wrk:rw`.)*
+Summary findings and header checks are recorded in `docs/security/2026-11-29-zap-baseline.md`.
