@@ -68,7 +68,7 @@ jobs:
     steps:
       - name: Skip notice when Supabase secrets are missing
         if: env.SUPABASE_SERVICE_ROLE_KEY == ''
-        run: echo "skipped: no Supabase secrets"
+        run: echo "skipped - no Supabase secrets"
 
       - name: Checkout
         if: env.SUPABASE_SERVICE_ROLE_KEY != ''
