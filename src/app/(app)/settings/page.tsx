@@ -3,6 +3,7 @@ import { listKeys } from "@/lib/services/keys";
 import { listAudit } from "@/lib/services/audit";
 import { listLinks } from "@/lib/services/links";
 import { SettingsClient } from "@/components/settings/SettingsClient";
+import { HydrationMark } from "@/components/shell/HydrationMark";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,7 @@ export default async function SettingsPage() {
 
   return (
     <div className="page max-w-[1440px] mx-auto p-3 sm:p-4 md:p-8 w-full min-w-0">
+      <HydrationMark />
       <div className="page-head flex items-center gap-3 mb-6">
         <h1 className="text-xl md:text-2xl font-display font-extrabold tracking-tight text-ink">
           Settings
