@@ -20,10 +20,10 @@
 | | |
 |---|---|
 | **Phase** | M6 Assistant-ready (V11–V17), orchestrated by Claude Code |
-| **Next task** | V13 (building), V14 next; V15b a11y + WebKit Today fix in progress |
+| **Next task** | V14 (backend in progress in worktree `../Life_Dashboard-v14`, uncommitted; restart the Opus builder with the V14 brief), then V14 UI (Neon), V16b, V16c, V17. Mutation testing running with Neon in `../Life_Dashboard-mut`. |
 | **Blocked on** | — |
 | **Production URL** | https://dashboard.rhrony05.me (fallback https://life-rony.vercel.app) |
-| **Last updated** | 2026-11-28 by Claude Code (audit report + M6 plan) |
+| **Last updated** | 2026-11-28 by Claude Code (lead): V13 merged and deployed; paused on usage limit |
 
 ## Human steps
 Things only the human can do. Agents add to this list; the human ticks them.
@@ -281,3 +281,9 @@ Did: V12 read tools (list_expenses, get_iou_reminder, get_activity + activity:re
 Tests: unit ✅ 145 int ✅ 36 e2e ✅ 96 (1 real a11y bug: IOUs person row nested button → V15b) prod MCP hunt ✅ 102/102 (V11). Firefox ✅, WebKit ❌ 2 Today add-task tests → being diagnosed.
 Deploy: push main → Vercel.
 Next: V13 review, V14, V15b, WebKit fix, V16b (fuzz, concurrency, ZAP, load, mutation, agent eval).
+
+### 2026-11-28 — Claude Code (lead) — V13 + a11y + WebKit test fix merged
+Did: V13 (Opus build, Sonnet review): 18 write tools, batches, links:write, 120/min + 3000/day (count queries), write implies read, audit failures never change results, sanitiseArgs null crash fixed. IOU person row a11y (Hydrogen). Today e2e waits for hydration (Sonnet; root cause: typing before React hydration, not a Safari bug).
+Tests: unit ✅ 164 int ✅ 37 e2e ✅ 106 (WebKit ❌ 2 Today tests still flaky despite waitForHydration → V16c)
+Deploy: push main → Vercel.
+Open: V14 builder stopped mid-work (usage limit); its worktree m6/v14-delete has partial uncommitted changes — review or restart from the brief. Neon mutation run in m6/v16-mutation not yet reviewed.
