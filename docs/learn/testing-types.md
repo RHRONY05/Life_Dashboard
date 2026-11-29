@@ -96,7 +96,7 @@ The fix is a **layered testing toolbox**: cheap, millisecond checks catch math a
 
 | # | Test Type | One-Line Viva Definition | Planned Location & How It Will Work Here | When to Use It |
 |---|---|---|---|---|
-| 26 | **Agent evaluation** | Grades a real AI assistant end-to-end on natural-language tasks to verify tool choice and DB side effects. | **Planned in V16** (Claude Code + temporary e2e key): run 10 plain-English prompts (e.g. *"I lent Rafi 500 for lunch"*) and verify right tools called, right rows written, no extra mutations. | Whenever changing MCP tool names, descriptions, or system instructions. |
+| 26 | **Agent evaluation** | Grades a real AI assistant end-to-end on natural-language tasks to verify tool choice and DB side effects. | **Done in V16** (`scripts/eval/`, `docs/eval/2026-11-29-agent-eval.md`): Claude Code (Sonnet) as the assistant, 13 plain-English requests ("I lent Rafi 300 taka for lunch today.") x 2 runs, a temporary e2e key with no delete scope. It checked the audit log for the tools called, the database for the rows written, and for no extra or destructive writes: 26 of 26 correct, 0 unexpected writes, and a delete request without the scope was refused. | Whenever changing MCP tool names, descriptions, or system instructions. |
 | 27 | **User Acceptance (UAT)** | Final check by the actual user (Rony) that the live app fits real daily life and milestone goals. | `.agent/01-PRODUCT.md`, `.agent/PROGRESS.md` ("Human steps"), `docs/milestones/M1.md`–`M5.md` | At the end of each milestone on the live production URL before declaring the feature ready. |
 
 ---

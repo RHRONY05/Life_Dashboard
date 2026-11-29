@@ -47,3 +47,7 @@ Thumbs.db
 # k6 load test: keys and results
 scripts/load/.keys.json
 scripts/load/results/
+# Agent evaluation (V16): secrets and raw results stay local
+scripts/eval/.secret
+scripts/eval/.mcp.json
+scripts/eval/results/
