@@ -36,8 +36,8 @@ import {
   UpdateLinkSchema,
   Scope,
 } from "@/lib/schemas";
-import { todayIn } from "@/lib/domain/dates";
-import { escapeLike, exactNameMatches } from "@/lib/domain/like";
+import { todayIn, isValidCalendarDate } from "@/lib/domain/dates";
+import { exactNameMatches } from "@/lib/domain/like";
 import { ConflictError, NotFoundError } from "@/lib/errors";
 
 // Service imports
@@ -109,16 +109,15 @@ import {
   deleteNoteForAgent,
 } from "@/lib/services/notes";
 
-// Finds a person by id or by exact (case-insensitive) name; the name lookup never uses wildcards.
+// Finds a person by id or by exact (case-insensitive) name. Names are compared here, never sent in
+// a GET filter: the gateway in front of Supabase blocked SQL-looking names (fuzz finding F2).
 async function resolvePersonId(ctx: Ctx, nameOrId: string): Promise<string> {
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(nameOrId);
   let query = ctx.db.from("people").select("id, name").eq("user_id", ctx.userId);
   if (isUuid) {
     query = query.eq("id", nameOrId);
-  } else {
-    query = query.ilike("name", escapeLike(nameOrId.trim()));
   }
-  const { data: people, error } = await query.limit(20);
+  const { data: people, error } = await query;
   if (error) throw error;
   const person = (isUuid ? people : exactNameMatches(people, "name", nameOrId))?.[0];
   if (!person) {
@@ -127,7 +126,7 @@ async function resolvePersonId(ctx: Ctx, nameOrId: string): Promise<string> {
   return person.id;
 }
 
-// Finds one of Rony's lists by id or by exact (case-insensitive) name; the name lookup never uses wildcards.
+// Finds one of Rony's lists by id or by exact (case-insensitive) name (compared here, as above).
 async function resolveListId(ctx: Ctx, list: string): Promise<string> {
   return (await resolveList(ctx, list)).id;
 }
@@ -138,10 +137,8 @@ async function resolveList(ctx: Ctx, list: string): Promise<{ id: string; name: 
   let query = ctx.db.from("task_lists").select("id, name").eq("user_id", ctx.userId);
   if (isUuid) {
     query = query.eq("id", list);
-  } else {
-    query = query.ilike("name", escapeLike(list.trim()));
   }
-  const { data: listRows, error } = await query.limit(20);
+  const { data: listRows, error } = await query;
   if (error) throw error;
   const listRow = (isUuid ? listRows : exactNameMatches(listRows, "name", list))?.[0];
   if (!listRow) {
@@ -250,7 +247,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
   // 3. list_tasks (tasks:read)
   if (hasScope("tasks:read")) {
     const schema = z.object({
-      day: z.string().min(1),
+      day: DayRefSchema,
     });
     server.registerTool(
       "list_tasks",
@@ -295,7 +292,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
       taskId: z.string().uuid(),
       title: z.string().trim().min(1).max(200).optional(),
       note: z.string().max(1000).nullable().optional(),
-    });
+    }).refine(hasChange("taskId"), { message: NO_CHANGE });
     server.registerTool(
       "update_task",
       {
@@ -412,7 +409,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
   // 11. add_list_item (tasks:write)
   if (hasScope("tasks:write")) {
     const schema = z.object({
-      list: z.string().min(1),
+      list: z.string().min(1).max(200),
       title: z.string().trim().min(1).max(200),
       note: z.string().max(1000).nullable().optional(),
     });
@@ -439,7 +436,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
   if (hasScope("tasks:write")) {
     const schema = z.object({
       taskId: z.string().uuid(),
-      list: z.string().min(1),
+      list: z.string().min(1).max(200),
     });
     server.registerTool(
       "move_to_list",
@@ -638,7 +635,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
       kind: z.enum(IouKinds),
       amount: z.number().int().min(1).max(10_000_000),
       note: z.string().max(200).trim().nullable().optional(),
-      occurredOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      occurredOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidCalendarDate, "Not a real calendar date").optional(),
     });
     server.registerTool(
       "add_money_entry",
@@ -675,7 +672,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
       amount: z.number().int().min(1).max(10_000_000),
       category: z.enum(SpendingCategories),
       note: z.string().max(120).trim().nullable().optional(),
-      spentOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      spentOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidCalendarDate, "Not a real calendar date").optional(),
     });
     server.registerTool(
       "add_expense",
@@ -735,7 +732,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
   // 26. mark_payment_paid (money:write)
   if (hasScope("money:write")) {
     const schema = z.object({
-      todo: z.string().min(1),
+      todo: z.string().min(1).max(200),
     });
     server.registerTool(
       "mark_payment_paid",
@@ -751,9 +748,10 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
           if (isUuid) {
             query = query.eq("id", a.todo);
           } else {
-            query = query.ilike("title", escapeLike(a.todo.trim())).is("paid_on", null);
+            // open todos only (at most 100); the title is compared here, not in a GET filter (F2)
+            query = query.is("paid_on", null);
           }
-          const { data: found, error } = await query.limit(20);
+          const { data: found, error } = await query;
           if (error) throw error;
           const items = isUuid ? (found ?? []) : exactNameMatches(found, "title", a.todo);
           if (items.length === 0) {
@@ -816,7 +814,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
       amount: z.number().min(0).multipleOf(0.01).nullable().optional(),
       currency: z.enum(RenewalCurrencies).default("BDT"),
       cycle: z.enum(RenewalCycles),
-      renewsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().or(z.literal("")),
+      renewsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidCalendarDate, "Not a real calendar date").nullable().optional().or(z.literal("")),
       autoRenew: z.boolean().default(false).optional(),
       remindDaysBefore: z.number().int().min(0).max(60).default(7).optional(),
       notes: z.string().trim().max(500).nullable().optional(),
@@ -847,12 +845,12 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
       amount: z.number().min(0).multipleOf(0.01).nullable().optional(),
       currency: z.enum(RenewalCurrencies).optional(),
       cycle: z.enum(RenewalCycles).optional(),
-      renewsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().or(z.literal("")),
+      renewsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidCalendarDate, "Not a real calendar date").nullable().optional().or(z.literal("")),
       autoRenew: z.boolean().optional(),
       remindDaysBefore: z.number().int().min(0).max(60).optional(),
       status: z.enum(RenewalStatuses).optional(),
       notes: z.string().trim().max(500).nullable().optional(),
-    });
+    }).refine(hasChange("renewalId"), { message: NO_CHANGE });
     server.registerTool(
       "update_renewal",
       {
@@ -1139,7 +1137,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
   // 41. rename_list (tasks:write) — PATCH /api/lists/[id] { name }
   if (hasScope("tasks:write")) {
     const schema = z.object({
-      list: z.string().min(1),
+      list: z.string().min(1).max(200),
       name: CreateListSchema.shape.name,
     });
     server.registerTool(
@@ -1160,7 +1158,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
   // 42. reorder_list (tasks:write) — PATCH /api/lists/[id] { reorder }
   if (hasScope("tasks:write")) {
     const schema = z.object({
-      list: z.string().min(1),
+      list: z.string().min(1).max(200),
       direction: z.enum(["up", "down"]),
     });
     server.registerTool(
@@ -1508,7 +1506,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
 
   // 58. delete_list (tasks:delete) — DELETE /api/lists/[id] (its items are deleted too)
   if (hasScope("tasks:delete")) {
-    const schema = z.object({ list: z.string().min(1) });
+    const schema = z.object({ list: z.string().min(1).max(200) });
     server.registerTool(
       "delete_list",
       {
@@ -1528,7 +1526,7 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
 
   // 59. clear_done_in_list (tasks:delete) — POST /api/lists/[id]/clear-done
   if (hasScope("tasks:delete")) {
-    const schema = z.object({ list: z.string().min(1) });
+    const schema = z.object({ list: z.string().min(1).max(200) });
     server.registerTool(
       "clear_done_in_list",
       {

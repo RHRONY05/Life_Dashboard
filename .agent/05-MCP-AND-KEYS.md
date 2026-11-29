@@ -29,6 +29,8 @@ POST /api/mcp
      (plus whoami). An agent never even sees tools it can't use.
   3. each tool runs through runTool()        src/lib/agent/run-tool.ts
        - rate limit (§6) → may return a rate_limited tool error
+       - reject any string (value or key, any depth) with U+0000 or a lone surrogate →
+         `invalid_input: text contains invalid characters` (Postgres can't store them; V16d)
        - Zod-parse input (schemas shared with routes)
        - assertScope(ctx, tool.scope)  (again: defence in depth)
        - call the service; map results/errors (§5)
@@ -177,7 +179,8 @@ Every agent write stamps `created_by = <key name>` (tasks, lists, trackers, entr
 
 ## 5. Results and errors
 - Success: `{ content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result }`.
-- Name lookups (`add_list_item`, `move_to_list`, `rename_list`, `reorder_list`, `delete_list`, `clear_done_in_list`, `get_person_history`, `get_iou_reminder`, `settle_person`, `rename_person`, `delete_person`, `mark_payment_paid`, and the duplicate-name checks) match literally: `%`, `_` and the backslash are escaped and `*` (which PostgREST turns into `%`) becomes `_` (`escapeLike`, `src/lib/domain/like.ts`). Because `_` can still over-match, every exact-name lookup fetches a few rows (`limit 20`) and keeps only the case-insensitive exact matches (`exactNameMatches`); a database error is thrown (`server_error`), not reported as `not_found`.
+- Name lookups (`add_list_item`, `move_to_list`, `rename_list`, `reorder_list`, `delete_list`, `clear_done_in_list`, `get_person_history`, `get_iou_reminder`, `settle_person`, `rename_person`, `delete_person`, `mark_payment_paid`, `add_money_entry`'s person, and the duplicate-name checks of lists, trackers and people) read the user's rows (`id, name`; lists ≤ 8, open payment todos ≤ 100, people and trackers are small) and compare in the app, case-insensitive and exact (`exactNameMatches`, `src/lib/domain/like.ts`). Since V16d the name is **never sent in a GET filter**: Supabase's Cloudflare WAF answered SQL-looking names (`…'; drop table tasks; --`) with an HTML page (fuzz finding F2). The one remaining text filter, `get_activity`'s `keyName`, still uses `ilike` with `escapeLike` + `exactNameMatches`. A database error is thrown (`server_error`), not reported as `not_found`.
+- Races the services handle themselves (V16d): two calls creating the same new person (`add_money_entry`) both succeed on one person; the same new tracker or list name → `conflict: DUPLICATE_TRACKER_NAME` / `conflict: LIST_NAME_EXISTS`; `schedule_item` twice for one item → both return the one linked task; `mark_payment_paid` twice → one expense, the other `conflict: already_paid`; `update_note` / `replace_note_section` with a timestamp another save just changed → `conflict: stale` (the UPDATE is conditional on `updated_at`); `append_to_note` re-reads and appends once more if a save landed in between, then answers `conflict: stale`.
 - The SDK's own argument validation would answer a wrong-type call with a JSON-RPC error before `runTool` runs (no audit row, no `invalid_input:` text). So every tool is registered with `permissiveInput(schema)` (`src/lib/agent/permissive-shape.ts`): `tools/list` still advertises the real names, types, limits, descriptions and `required`, but the SDK accepts any value and `runTool` does the strict Zod parse, so bad input is a tool error `invalid_input: …` and one audit row.
 - Errors return `isError: true` with a one-line text the agent can act on, e.g. `"not_found: no task with id … (use get_board to find ids)"`.
 
@@ -190,6 +193,9 @@ Every agent write stamps `created_by = <key name>` (tasks, lists, trackers, entr
 | conflict (409 reasons) | `conflict: task_done` etc. | error |
 | past date (also when a service reports it as `InvalidInputError` with `details.reason = "past_date"`: `add_task`, `schedule_item`; or as `PastDateError`: `move_task`) | `past_date: use today or later` (never `invalid_input:`) | error |
 | rate limit | `rate_limited: try again in N seconds` | rate_limited |
+| a string with U+0000 (NUL) or a lone UTF-16 surrogate, anywhere in the arguments (checked before Zod; the audit row is still written, with those characters stripped) | `invalid_input: text contains invalid characters` | error |
+| unique-index violation (Postgres `23505`) a service did not turn into its own conflict | `conflict: duplicate` | error |
+| the gateway in front of Supabase answered with an HTML page instead of JSON (WAF block) | `invalid_input: that name can't be looked up; use the id instead` | error |
 | anything else | `server_error` (details only in the server log) | error |
 
 ## 6. Rate limit and audit

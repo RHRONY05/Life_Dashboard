@@ -13,7 +13,7 @@ When students build a personal app, they usually test by opening `localhost:3000
 
 1. **Silent regressions**: You fix mobile padding on `/money`, and accidentally break `BudgetBar` or the desktop Today board. Clicking one page doesn't tell you another page broke.
 2. **Timezone & calendar traps**: Life Dashboard runs in `Asia/Dhaka` (UTC+6), while servers and databases store UTC. Specifically between **00:00 and 05:59 Dhaka time (`18:00–23:59 UTC`)**, a naive `new Date().toISOString().slice(0, 10)` reads the previous UTC calendar day and puts tonight's expense into yesterday. Clicking during the afternoon never catches that 6-hour midnight window.
-3. **Too many combinations to test by hand**: An IOU parser, a CSV exporter, or a 38-tool MCP server has thousands of edge inputs (quotes, commas, empty strings, Unicode, leap days, revoked keys).
+3. **Too many combinations to test by hand**: An IOU parser, a CSV exporter, or a 71-tool MCP server has thousands of edge inputs (quotes, commas, empty strings, Unicode, leap days, revoked keys).
 4. **Security & concurrency blind spots**: Clicking as yourself never tests what happens when an unauthenticated caller hits `/api/mcp`, when a read-only agent key tries to write, or when you and an AI agent edit the same note at the exact same second.
 5. **Slow manual checks**: If verifying the whole app takes 45 minutes of clicking, you stop verifying before pushing — and bugs ship to production.
 
@@ -88,14 +88,14 @@ The fix is a **layered testing toolbox**: cheap, millisecond checks catch math a
 | 20 | **Boundary / Timezone** | Tests exact cutoffs (`23:59:59` vs `00:00:00` in `Asia/Dhaka`), month-ends, leap day `2028-02-29`, year-ends, and Sat→Fri week edges. | `tests/unit/boundaries.test.ts`, `tests/unit/dates.test.ts` | For any code using dates, clocks, streaks, budgets, or weekly/monthly rollups. |
 | 21 | **Mutation** | Deliberately injects small bugs ("mutants", like flipping `>` to `>=`) into source code and scores `killed mutants / total mutants` to expose weak assertions. | `stryker.config.json`, `npm run test:mutation` (`@stryker-mutator/core` + `@stryker-mutator/vitest-runner` on `src/lib/domain/**/*.ts`), `tests/unit/mutation-kills.test.ts`, HTML report in `reports/mutation/` | When you already have high line coverage and want to prove your assertions actually catch subtle boundary bugs. |
 | 22 | **DAST security scan** | Dynamic Application Security Testing: scans the running app from the outside for missing headers, XSS, cookie flaws, and leaks. | `docs/security/2026-11-29-zap-baseline.md`, `next.config.ts`, `.agent/09-TESTING.md` (OWASP ZAP 2.17.0 passive baseline via Docker against `dashboard.rhrony05.me` + `/login`) | Before launch and after auth, CSP, or header changes (never run active attacks on prod). |
+| 23 | **Fuzz** | Throws random, malformed, and unexpected-type arguments at interfaces to prove they never crash (`500` / unhandled exception). | `tests/e2e/mcp-fuzz.spec.ts` + `tests/helpers/fuzz-cases.ts`: 1,858 hostile calls at all 71 MCP tools (wrong types, 250k-char strings, NUL bytes, SQL/LIKE metacharacters, `2026-02-30`, deep nesting, foreign ids) plus 15 protocol-level garbage requests. Pass = HTTP 200 and only `invalid_input:` / `not_found:` / `conflict:` / `past_date:` / `missing_scope:` / `rate_limited:`, never `server_error`. | For public or AI-facing entry points where callers send unpredictable payloads. |
+| 24 | **Concurrency** | Fires overlapping requests at the exact same moment to catch race conditions and lost updates. | `tests/integration/concurrency.int.test.ts`: owner + agent edit one note, two `markPaymentPaid`, two `createEntry` for a new person, 10 parallel `createTask`, `settlePerson` during `createEntry`, each repeated 4 times with `Promise.all`. Found 4 real races (marked `it.fails`). | For shared records, optimistic locking (`baseUpdatedAt`), and idempotent state transitions. |
+| 25 | **Load / Stress** | Simulates rising concurrent traffic to measure tail latency (p95) and find the breaking point. | `scripts/load/mcp-load.js` (k6 in Docker, `scripts/load/README.md`) against a local production build: `get_board` 80 % + `add_task` 20 % at 1 → 20 virtual users (load) and 1 → 40 (stress); 10 e2e keys because of the 120/min per-key limit. | Before expecting heavy automation or multi-agent bursts; after changing DB queries or the rate limiter. |
 
-#### B. Remaining in V16 (Next Half of This Milestone)
+#### B. Still to come (Agent Evaluation, then UAT at the end of M6)
 
 | # | Test Type | One-Line Viva Definition | Planned Location & How It Will Work Here | When to Use It |
 |---|---|---|---|---|
-| 23 | **Fuzz** | Throws random, malformed, and unexpected-type arguments at interfaces to prove they never crash (`500` / unhandled exception). | **Planned in V16** (MCP fuzz suite): call all 38+ MCP tools with garbage types, empty strings, huge strings, and null bytes; pass = clean `invalid_input` / domain error, never `server_error` or crash. | For public or AI-facing entry points where callers send unpredictable payloads. |
-| 24 | **Concurrency** | Fires overlapping requests at the exact same moment to catch race conditions and lost updates. | **Planned in V16** (integration concurrency test): fire owner + agent note edits together → stale `409` conflict with no lost update; fire two `mark_payment_paid` calls via `Promise.all` → paid exactly once. | For shared records, optimistic locking (`baseUpdatedAt`), and idempotent state transitions. |
-| 25 | **Load / Stress** | Simulates rising concurrent traffic to measure tail latency (p95) and find the breaking point. | **Planned in V16** (k6 via Docker against local server): ramp virtual users calling MCP `get_board` + `add_task`, recording p95 response time and where rate limits or DB connections saturate. | Before expecting heavy automation or multi-agent bursts. |
 | 26 | **Agent evaluation** | Grades a real AI assistant end-to-end on natural-language tasks to verify tool choice and DB side effects. | **Planned in V16** (Claude Code + temporary e2e key): run 10 plain-English prompts (e.g. *"I lent Rafi 500 for lunch"*) and verify right tools called, right rows written, no extra mutations. | Whenever changing MCP tool names, descriptions, or system instructions. |
 | 27 | **User Acceptance (UAT)** | Final check by the actual user (Rony) that the live app fits real daily life and milestone goals. | `.agent/01-PRODUCT.md`, `.agent/PROGRESS.md` ("Human steps"), `docs/milestones/M1.md`–`M5.md` | At the end of each milestone on the live production URL before declaring the feature ready. |
 
@@ -251,6 +251,70 @@ Adding 19 targeted tests in `tests/unit/mutation-kills.test.ts` raised the mutat
 
 Running OWASP ZAP `2.17.0` (`zap-baseline.py -m 2`) via Docker against `https://dashboard.rhrony05.me` and `/login` (36–37 spidered URLs, passive rules only, zero active attacks) caught **Medium** alerts for missing `Content-Security-Policy` (`10038-1`) and missing anti-clickjacking headers (`10020-1`), plus **Low** alerts for missing `X-Content-Type-Options` (`10021`), `Permissions-Policy` (`10063-1`), and `Cross-Origin-Opener-Policy` (`90004-3`). Functional E2E tests never noticed these because Playwright tests whether buttons work, not whether `X-Frame-Options: DENY` or `frame-ancestors 'none'` blocks an attacker from framing `/login`. Adding `headers()` and `poweredByHeader: false` in `next.config.ts` closes all of those without breaking Next.js inline hydration/theme scripts or TipTap inline styles (and leaves `script-src`/`style-src` nonces as a tracked follow-up).
 
+### Example 8: Fuzz Testing the MCP Server (`tests/e2e/mcp-fuzz.spec.ts`)
+
+One Playwright test (no browser) reads `tools/list` (71 tools with a key that has every scope, including the 6 delete scopes), builds up to 30 hostile argument sets per tool from the tool's own JSON schema, and sends 1,858 calls as plain JSON-RPC over HTTP through 8 keys (each kept under 100 calls per minute because the limit is 120). Every reply must be HTTP 200 and either a normal result or an `isError` text starting with a documented prefix:
+
+```typescript
+const OK_PREFIXES = /^(invalid_input|not_found|conflict|past_date|missing_scope|rate_limited):/;
+...
+if (res?.isError) {
+  const prefix = text.match(OK_PREFIXES)?.[1];
+  if (!prefix) return fail("isError reply without a documented prefix");
+}
+```
+
+**What it found (real bugs, 2026-11-29):** 1,267 calls were refused cleanly with `invalid_input`, 237 with `not_found`, 29 with `conflict`, but about 55 calls came back as `server_error`. Examples with a minimal repro:
+- `list_tasks {"day":"2026-02-30"}` and `add_expense {"spentOn":"0000-00-00"}`: the schema checked only the *shape* `YYYY-MM-DD`, so the impossible date reached the date code or Postgres (`date/time field value out of range`). Fixed in `schemas.ts`: one `isValidCalendarDate` check on every date field.
+- `update_task {"taskId":"<id>"}` (nothing to change) ran an empty `UPDATE ... .single()` and failed with `PGRST116`. Fixed with the same "give at least one field" rule the other update tools already had.
+- `add_task {"title":"a\u0000b"}`: Postgres cannot store a NUL character, so the call died with `server_error` **and** its Activity-log row was lost too (the audit insert failed on the same character). Fixed in V16d (F1): `runTool` refuses such text before Zod and the audit sanitiser strips it.
+- `rename_person` with the new name `fuzz"),(`: Supabase's Cloudflare firewall blocked the request and returned an HTML page, which surfaced as `server_error`.
+
+Fuzzing differs from property-based testing in what it checks: a property test asks "is the answer still *correct* for random valid input?", a fuzz test asks "does the system stay *alive and polite* for any input at all?".
+
+### Example 9: Concurrency Tests (`tests/integration/concurrency.int.test.ts`)
+
+Each case fires two callers with `Promise.all` and repeats 4 times, because a race depends on timing. Real results from this repo:
+
+```typescript
+const results = await Promise.allSettled([
+  markPaymentPaid(owner, todo.id),
+  markPaymentPaid(agent, todo.id),
+]);
+// expected: 1 winner and 1 expense. Measured: wins=2, expenses=2 (paid twice)
+```
+
+- **Lost update (note):** the owner and an agent both hold the same `updated_at`. The code reads the row, compares the timestamps, then updates **by id only**, so both pass the check and the second write silently erases the first. The fix is a conditional `UPDATE ... WHERE updated_at = <the one you read>`; 0 rows updated means "stale".
+- **Double payment:** both `markPaymentPaid` calls read the todo as unpaid before either writes, so two expenses are created and Spending counts the money twice. Fix: claim the row first with `UPDATE ... WHERE paid_on IS NULL`.
+- **Duplicate person:** the database unique index (`people_user_name_unique`) keeps the data correct, but the loser gets the raw Postgres error `23505` instead of a clean conflict (4 of 4 rounds).
+- **Same position:** 10 parallel `createTask` all got `position = 1` because each one reads `max(position)` before any of them inserts.
+- **Passed:** `settlePerson` while `createEntry` runs: the balance always ended at 0 or at exactly the new entry, never a wrong number.
+
+The lesson: an app-level "check then write" is not safe; the database has to make the check and the write one atomic step (a unique index, or a conditional update). Failing cases were kept as `it.fails`, so the suite stayed green and the bug stayed on record until fixed.
+
+**How each bug class was fixed (V16d)**, one line each, what the test found → the fix:
+- **Lost update** (concurrency a): two note saves with the same timestamp both won → the UPDATE carries `WHERE updated_at = <value read>`; 0 rows = `stale` (optimistic locking done by the database, not by an `if` in JS).
+- **Double action** (concurrency b): two "mark paid" both logged an expense → *claim first*: `UPDATE ... SET paid_on WHERE paid_on IS NULL RETURNING *`; only the caller that got the row goes on.
+- **Unique-index race** (concurrency c, fuzz F4/F5): the loser saw raw Postgres `23505` → catch `23505` (`isUniqueViolation`) and turn it into the right answer: reuse the person the winner created, `conflict: DUPLICATE_TRACKER_NAME`, or return the task the other `schedule_item` created; any other `23505` becomes `conflict: duplicate`.
+- **Tied ordering** (concurrency d): parallel adds got the same position → no migration; every query sorts `position, created_at, id` (a total order) and reorder renumbers when positions tie. A deterministic order matters more than unique numbers.
+- **Unstorable text** (fuzz F1): NUL / lone surrogates crashed the call and lost its audit row → validate at the edge (one check for all 71 tools in `runTool`, `cleanString()` in the owner schemas) and strip them before logging.
+- **Infrastructure in the way** (fuzz F2): the Cloudflare WAF answered SQL-looking names with an HTML page → names are no longer sent in GET filters (read the rows, compare in the app); a leftover HTML answer maps to `invalid_input`, while real database errors (they have a code) stay `server_error`.
+- **Empty update** (fuzz F3): "set to the status it already has" sent an empty `UPDATE ... .single()` (`PGRST116`) → when nothing changes, return the row unchanged (same guard added to update_task, trackers and payment todos).
+
+### Example 10: Load vs Stress Testing with k6 (`scripts/load/mcp-load.js`)
+
+k6 (a Docker image, no npm package) plays 1 → 20 virtual users (VUs) against a local production build, each calling `get_board` (80 %) or `add_task` (20 %) over HTTP, spread over 9 API keys because every key is limited to 120 calls per minute.
+
+| | Load test | Stress test |
+|---|---|---|
+| Question | "Is it fast enough under the traffic we expect?" | "What happens when traffic goes beyond what we expect, and where does it break?" |
+| Here | ramp to 20 VUs, 1 s pause between calls, 3 min | ramp to 40 VUs, 0.1 s pause, 1 min |
+| Calls / errors | 1,333 calls, 0 errors | 2,405 calls, 0 errors |
+| p50 / p95 / p99 | 379 / 487 / 676 ms | 366 / 491 / 578 ms |
+| Throughput | 7 requests per second | 40 requests per second |
+
+Result: latency stayed flat near 380 ms (that is two Supabase round trips: the rate-limit check and the audit row) from 1 to 40 virtual users, and the server never answered with an error. The thing that "broke" first was the **rate limiter, on purpose**: 9 keys can do 1,080 successful calls per minute; the stress test got 1,089 successes and 1,316 clean `rate_limited:` answers. A separate check hammered one key 150 times in a row: exactly 120 succeeded and 30 were `rate_limited`, 0 errors. **p95** means 95 % of calls were faster than that number; the tail (p99) shows what the unluckiest users feel, which is why we report it and not just the average.
+
 ---
 
 ## 4. Production Gotchas (Real Lessons from Building This App)
@@ -301,7 +365,7 @@ Running OWASP ZAP `2.17.0` (`zap-baseline.py -m 2`) via Docker against `https://
    Bugs cluster at exact edges. We test `2026-11-01T17:59:59.999Z` (`23:59:59` Asia/Dhaka) vs `18:00:00Z` (`00:00:00` Asia/Dhaka), leap day `2028-02-29`, month-end Jan 31 → Feb, and the Friday→Saturday Bangladesh week flip.
 
 9. **What is fuzz testing, and how does it differ from property-based testing?**  
-   Property-based testing checks domain invariants on valid/structured random data; fuzzing bombards an API/MCP interface with garbage, unexpected types, and malformed payloads to prove it never crashes (`500`).
+   Property-based testing checks domain invariants on valid/structured random data; fuzzing bombards an API/MCP interface with garbage, unexpected types, and malformed payloads to prove it never crashes (`500`). Ours sent 1,858 hostile calls to all 71 MCP tools and found about 55 `server_error` answers (impossible dates, NUL bytes, empty updates), most fixed by tightening the Zod schemas.
 
 10. **What is mutation testing?**  
     A tool (Stryker, run via `npm run test:mutation` on `src/lib/domain/`) deliberately injects small bugs ("mutants", like flipping `budget > 0` to `budget >= 0` in `spending.ts`) into your code; **mutation score = killed mutants / total mutants**. Any mutant that doesn't fail a test "survived" and reveals either a weak assertion (like missing a `budget = 0` test despite 100% line coverage) or an **equivalent mutant** whose behaviour cannot differ (like adding `0`).
@@ -310,7 +374,7 @@ Running OWASP ZAP `2.17.0` (`zap-baseline.py -m 2`) via Docker against `https://
     Smoke testing is a quick sanity check that the app starts and core screens load (`smoke.spec.ts`); regression testing re-runs the full test suite after edits to confirm nothing old broke.
 
 12. **How do you test concurrency / race conditions?**  
-    Send competing requests at the exact same instant (e.g. `Promise.all` on two `mark_payment_paid` calls, or owner + agent editing the same note) and assert optimistic locking (`409 stale`) or atomic transactions prevent double-writes and lost updates.
+    Send competing requests at the exact same instant (e.g. `Promise.all` on two `mark_payment_paid` calls, or owner + agent editing the same note) and assert optimistic locking (`409 stale`) or atomic transactions prevent double-writes and lost updates. When we did it, `markPaymentPaid` paid twice (2 expenses) and two note edits both won, because the code did check-then-write instead of one atomic conditional update.
 
 13. **What is visual regression testing and how do you avoid false failures?**  
     It compares current page screenshots against saved baselines (`visual.spec.ts`), masking dynamic elements like dates and timestamps so tomorrow's clock doesn't trigger false diffs.

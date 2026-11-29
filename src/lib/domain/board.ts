@@ -126,3 +126,41 @@ export function moveTargets(task: TaskItem, column: BoardColumnKey | "list"): Mo
   }
   return [];
 }
+
+/**
+ * The position writes for moving one row up or down among its siblings (tasks in a day or list,
+ * or the lists themselves). `ordered` is the home in the order it is shown: position, then
+ * created_at, then id (V16d). Positions can tie (two rows added at the same instant), and the
+ * shown order of tied rows comes from created_at, so a plain swap could give a wrong order.
+ * When any tie exists in the home, the whole home is renumbered 1..n in its shown order with the
+ * move applied; otherwise the two neighbours swap positions. Returns only the rows that change;
+ * [] at the edge or for an unknown id.
+ */
+export function reorderUpdates<T extends { id: string; position: number }>(
+  ordered: T[],
+  id: string,
+  direction: "up" | "down"
+): Array<{ id: string; position: number }> {
+  const i = ordered.findIndex((r) => r.id === id);
+  if (i === -1) return [];
+  const j = direction === "up" ? i - 1 : i + 1;
+  if (j < 0 || j >= ordered.length) return [];
+
+  const hasTie = new Set(ordered.map((r) => r.position)).size !== ordered.length;
+  if (!hasTie) {
+    const a = ordered[i];
+    const b = ordered[j];
+    return [
+      { id: a.id, position: b.position },
+      { id: b.id, position: a.position },
+    ];
+  }
+
+  const next = [...ordered];
+  next[i] = ordered[j];
+  next[j] = ordered[i];
+  return next
+    .map((r, k) => ({ id: r.id, position: k + 1, old: r.position }))
+    .filter((u) => u.position !== u.old)
+    .map(({ id: rowId, position }) => ({ id: rowId, position }));
+}

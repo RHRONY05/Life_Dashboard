@@ -1,5 +1,6 @@
 import { Ctx, assertScope } from "@/lib/ctx";
-import { escapeLike, exactNameMatches } from "@/lib/domain/like";
+import { exactNameMatches } from "@/lib/domain/like";
+import { isUniqueViolation } from "@/lib/db-errors";
 import { Database } from "@/types/database";
 import {
   CreateEntryInput,
@@ -196,6 +197,38 @@ export async function getPersonEntries(
   };
 }
 
+/**
+ * The person with this name (case-insensitive), created if new. Names are compared here, not in
+ * a GET filter (a SQL-looking name was blocked by the gateway, fuzz finding F2). Two callers adding
+ * the same new person at once: the unique index stops the second insert (23505), which then
+ * reads the person the first one created and uses it (V16d, concurrency case c).
+ */
+async function findOrCreatePerson(ctx: Ctx, name: string): Promise<PersonRow> {
+  const find = async (): Promise<PersonRow | undefined> => {
+    const { data, error } = await ctx.db.from("people").select("*").eq("user_id", ctx.userId);
+    if (error) throw error;
+    return exactNameMatches(data, "name", name)[0];
+  };
+
+  const existing = await find();
+  if (existing) return existing;
+
+  const { data: newPerson, error: insertPersonError } = await ctx.db
+    .from("people")
+    .insert({ user_id: ctx.userId, name })
+    .select()
+    .single();
+
+  if (insertPersonError && isUniqueViolation(insertPersonError, "people_user_name_unique")) {
+    const winner = await find();
+    if (winner) return winner;
+  }
+  if (insertPersonError || !newPerson) {
+    throw insertPersonError || new Error("Failed to create person");
+  }
+  return newPerson;
+}
+
 export async function createEntry(
   ctx: Ctx,
   input: CreateEntryInput,
@@ -213,35 +246,7 @@ export async function createEntry(
   const trimmedName = input.personName.trim();
 
   // Find or create person (case-insensitive)
-  const { data: existingPeople, error: searchError } = await ctx.db
-    .from("people")
-    .select("*")
-    .eq("user_id", ctx.userId)
-    .ilike("name", escapeLike(trimmedName))
-    .limit(20);
-
-  if (searchError) throw searchError;
-
-  let personRow: PersonRow;
-
-  const exactPeople = exactNameMatches(existingPeople, "name", trimmedName);
-  if (exactPeople.length > 0) {
-    personRow = exactPeople[0];
-  } else {
-    const { data: newPerson, error: insertPersonError } = await ctx.db
-      .from("people")
-      .insert({
-        user_id: ctx.userId,
-        name: trimmedName,
-      })
-      .select()
-      .single();
-
-    if (insertPersonError || !newPerson) {
-      throw insertPersonError || new Error("Failed to create person");
-    }
-    personRow = newPerson;
-  }
+  const personRow = await findOrCreatePerson(ctx, trimmedName);
 
   const createdBy = ctx.actor.type === "agent" ? ctx.actor.name : "owner";
 
@@ -575,9 +580,7 @@ export async function renamePerson(
     .from("people")
     .select("id, name")
     .eq("user_id", ctx.userId)
-    .ilike("name", escapeLike(trimmedName))
-    .neq("id", personId)
-    .limit(20);
+    .neq("id", personId);
 
   if (dupError) throw dupError;
   if (exactNameMatches(duplicates, "name", trimmedName).length > 0) {
@@ -592,6 +595,9 @@ export async function renamePerson(
     .select()
     .single();
 
+  if (error && isUniqueViolation(error, "people_user_name_unique")) {
+    throw new ConflictError("Person with this name already exists");
+  }
   if (error || !data) {
     throw error || new NotFoundError("Person not found");
   }

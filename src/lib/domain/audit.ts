@@ -2,6 +2,8 @@
  * Domain logic for agent audit logging (07 §6).
  */
 
+import { stripInvalidText } from "./text";
+
 const SENSITIVE_KEY_REGEX = /key|secret|token|password|authorization/i;
 
 /**
@@ -124,10 +126,12 @@ export function sanitiseArgs(args: unknown): unknown {
 
   function clean(val: unknown): unknown {
     if (typeof val === "string") {
+      // NUL and lone surrogates are stripped (after the cut, which can split an emoji) so the
+      // audit row can always be stored (V16d, F1).
       if (val.length > 200) {
-        return val.slice(0, 199) + "…";
+        return stripInvalidText(val.slice(0, 199)) + "…";
       }
-      return val;
+      return stripInvalidText(val);
     }
 
     if (Array.isArray(val)) {
@@ -146,7 +150,7 @@ export function sanitiseArgs(args: unknown): unknown {
         if (SENSITIVE_KEY_REGEX.test(k)) {
           continue;
         }
-        out[k] = clean(v);
+        out[stripInvalidText(k)] = clean(v);
       }
       return out;
     }
@@ -160,7 +164,9 @@ export function sanitiseArgs(args: unknown): unknown {
   if (Buffer.byteLength(json, "utf8") > 2048) {
     const topKeys =
       typeof args === "object" && args !== null
-        ? Object.keys(args).filter((k) => !SENSITIVE_KEY_REGEX.test(k))
+        ? Object.keys(args)
+            .filter((k) => !SENSITIVE_KEY_REGEX.test(k))
+            .map(stripInvalidText)
         : [];
     return {
       _truncated: true,
