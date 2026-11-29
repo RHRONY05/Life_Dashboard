@@ -43,3 +43,8 @@ yarn-error.log*
 .DS_Store
 *.pem
 Thumbs.db
+
+# Agent evaluation (V16): secrets and raw results stay local
+scripts/eval/.secret
+scripts/eval/.mcp.json
+scripts/eval/results/

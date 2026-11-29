@@ -123,3 +123,10 @@ docker run --rm -v "$(pwd)/reports/zap:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stab
 ```
 *(In PowerShell on Windows, use `${PWD}/reports/zap:/zap/wrk:rw`.)*
 Summary findings and header checks are recorded in `docs/security/2026-11-29-zap-baseline.md`.
+
+## Agent evaluation (real AI assistant, V16)
+Grades a real assistant (Claude Code CLI, `--model sonnet`) on 13 plain-English requests ("I lent Rafi 300 taka for lunch today.") against the local MCP server. Files: `scripts/eval/` (`lib.mjs` seed and key, `scenarios.mjs` the scenarios and their DB checks, `run.mjs` runner and checker, `setup.mjs` seed only).
+- **Safety:** only the e2e user is reset (the script refuses if `E2E_EMAIL` equals `ALLOWED_EMAIL`). Take the shared DB-test lock first (`DB_TEST_LOCK=<lock file>`, the runner waits for it and releases it at the end). The key "Eval assistant" has every read and write scope and no delete scope. Its secret goes only to git-ignored `scripts/eval/.secret` and `.mcp.json` (a session-only MCP config passed with `--strict-mcp-config`; the global config is never touched), and both are deleted at the end.
+- **Run:** `npm run build`, then `node scripts/eval/run.mjs --runs 2` (`--only 1,6`, `--model sonnet`, `--no-build`). It starts `next start -p 3800` itself and stops it. Each scenario x run gets a fresh seed and a fresh key.
+- **Pass means:** the DB state is exactly right, the audit log shows only the allowed write tools (any other write is flagged as an unexpected write), read-only questions cause no writes and the answer holds the right numbers, and the no-delete-scope request leaves the task in place.
+- **Output:** `scripts/eval/results/<date>.json` (git-ignored) and the committed summary `docs/eval/2026-11-29-agent-eval.md`. Re-run whenever MCP tool names, descriptions or server instructions change. It costs real model usage (about 26 short Claude sessions).
