@@ -266,7 +266,7 @@ if (res?.isError) {
 **What it found (real bugs, 2026-11-29):** 1,267 calls were refused cleanly with `invalid_input`, 237 with `not_found`, 29 with `conflict`, but about 55 calls came back as `server_error`. Examples with a minimal repro:
 - `list_tasks {"day":"2026-02-30"}` and `add_expense {"spentOn":"0000-00-00"}`: the schema checked only the *shape* `YYYY-MM-DD`, so the impossible date reached the date code or Postgres (`date/time field value out of range`). Fixed in `schemas.ts`: one `isValidCalendarDate` check on every date field.
 - `update_task {"taskId":"<id>"}` (nothing to change) ran an empty `UPDATE ... .single()` and failed with `PGRST116`. Fixed with the same "give at least one field" rule the other update tools already had.
-- `add_task {"title":"a\u0000b"}`: Postgres cannot store a NUL character, so the call died with `server_error` **and** its Activity-log row was lost too (the audit insert failed on the same character). Not fixed yet (listed as F1 in `09-TESTING.md`): it needs a check in `runTool`.
+- `add_task {"title":"a\u0000b"}`: Postgres cannot store a NUL character, so the call died with `server_error` **and** its Activity-log row was lost too (the audit insert failed on the same character). Fixed in V16d (F1): `runTool` refuses such text before Zod and the audit sanitiser strips it.
 - `rename_person` with the new name `fuzz"),(`: Supabase's Cloudflare firewall blocked the request and returned an HTML page, which surfaced as `server_error`.
 
 Fuzzing differs from property-based testing in what it checks: a property test asks "is the answer still *correct* for random valid input?", a fuzz test asks "does the system stay *alive and polite* for any input at all?".
@@ -289,7 +289,16 @@ const results = await Promise.allSettled([
 - **Same position:** 10 parallel `createTask` all got `position = 1` because each one reads `max(position)` before any of them inserts.
 - **Passed:** `settlePerson` while `createEntry` runs: the balance always ended at 0 or at exactly the new entry, never a wrong number.
 
-The lesson: an app-level "check then write" is not safe; the database has to make the check and the write one atomic step (a unique index, or a conditional update). Failing cases are kept as `it.fails`, so the suite stays green and the bug stays on record until fixed.
+The lesson: an app-level "check then write" is not safe; the database has to make the check and the write one atomic step (a unique index, or a conditional update). Failing cases were kept as `it.fails`, so the suite stayed green and the bug stayed on record until fixed.
+
+**How each bug class was fixed (V16d)**, one line each, what the test found → the fix:
+- **Lost update** (concurrency a): two note saves with the same timestamp both won → the UPDATE carries `WHERE updated_at = <value read>`; 0 rows = `stale` (optimistic locking done by the database, not by an `if` in JS).
+- **Double action** (concurrency b): two "mark paid" both logged an expense → *claim first*: `UPDATE ... SET paid_on WHERE paid_on IS NULL RETURNING *`; only the caller that got the row goes on.
+- **Unique-index race** (concurrency c, fuzz F4/F5): the loser saw raw Postgres `23505` → catch `23505` (`isUniqueViolation`) and turn it into the right answer: reuse the person the winner created, `conflict: DUPLICATE_TRACKER_NAME`, or return the task the other `schedule_item` created; any other `23505` becomes `conflict: duplicate`.
+- **Tied ordering** (concurrency d): parallel adds got the same position → no migration; every query sorts `position, created_at, id` (a total order) and reorder renumbers when positions tie. A deterministic order matters more than unique numbers.
+- **Unstorable text** (fuzz F1): NUL / lone surrogates crashed the call and lost its audit row → validate at the edge (one check for all 71 tools in `runTool`, `cleanString()` in the owner schemas) and strip them before logging.
+- **Infrastructure in the way** (fuzz F2): the Cloudflare WAF answered SQL-looking names with an HTML page → names are no longer sent in GET filters (read the rows, compare in the app); a leftover HTML answer maps to `invalid_input`, while real database errors (they have a code) stay `server_error`.
+- **Empty update** (fuzz F3): "set to the status it already has" sent an empty `UPDATE ... .single()` (`PGRST116`) → when nothing changes, return the row unchanged (same guard added to update_task, trackers and payment todos).
 
 ### Example 10: Load vs Stress Testing with k6 (`scripts/load/mcp-load.js`)
 

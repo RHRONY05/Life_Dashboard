@@ -10,6 +10,8 @@ import { summarise } from "@/lib/domain/audit";
 import { recordAudit } from "@/lib/services/audit";
 import { ConflictError, InvalidInputError, NotFoundError } from "@/lib/errors";
 import { PastDateError } from "@/lib/domain/dates";
+import { containsInvalidText, INVALID_TEXT_MESSAGE } from "@/lib/domain/text";
+import { BLOCKED_LOOKUP_MESSAGE, isGatewayHtmlError, isUniqueViolation } from "@/lib/db-errors";
 import { ZodError, ZodType } from "zod";
 
 export interface ToolExecutionResult {
@@ -101,6 +103,14 @@ export function toolErrorText(
   if (error instanceof PastDateError) {
     return { text: "past_date: use today or later", auditResult: "error" };
   }
+  // A race the service did not handle itself: two callers inserted the same unique value at once.
+  if (isUniqueViolation(error)) {
+    return { text: "conflict: duplicate", auditResult: "error" };
+  }
+  // The gateway in front of the database refused the request (HTML page, not JSON).
+  if (isGatewayHtmlError(error)) {
+    return { text: `invalid_input: ${BLOCKED_LOOKUP_MESSAGE}`, auditResult: "error" };
+  }
   if (error instanceof Error) {
     const msg = error.message;
     if (msg.includes("past_date") || msg.toLowerCase().includes("in the past")) {
@@ -189,12 +199,16 @@ export async function runTool<TInput, TOutput>(
     }
   }
 
-  // 2. Validate input schema
+  // 2. Validate input: first the characters no column can store (NUL, lone surrogates), then the schema
   let parsedArgs = rawArgs as TInput;
-  if (schema) {
-    const parseRes = schema.safeParse(rawArgs ?? {});
+  const parseRes = containsInvalidText(rawArgs)
+    ? ({ success: false, errText: `invalid_input: ${INVALID_TEXT_MESSAGE}` } as const)
+    : schema
+    ? schema.safeParse(rawArgs ?? {})
+    : null;
+  if (parseRes) {
     if (!parseRes.success) {
-      const errText = invalidInputText(parseRes.error);
+      const errText = "errText" in parseRes ? parseRes.errText : invalidInputText(parseRes.error);
       const durationMs = Date.now() - start;
       const summary = safeSummarise(toolName, (rawArgs as Record<string, unknown>) || {}, null, errText);
 

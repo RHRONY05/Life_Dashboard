@@ -8,6 +8,7 @@ import {
   AuditRowDto,
 } from "@/lib/schemas";
 import { sanitiseArgs } from "@/lib/domain/audit";
+import { stripInvalidText } from "@/lib/domain/text";
 import { SupabaseClient } from "@supabase/supabase-js";
 import { Database, Json } from "@/types/database";
 
@@ -164,12 +165,13 @@ export async function recordAudit(
   const { error } = await adminClient.from("agent_audit").insert({
     user_id: params.userId,
     key_id: params.keyId ?? null,
-    key_name: params.keyName,
-    tool: params.tool,
+    key_name: stripInvalidText(params.keyName),
+    tool: stripInvalidText(params.tool),
     result: params.result,
-    summary: params.summary.slice(0, 200),
+    // stripped after the cut: slicing can split an emoji into a lone surrogate (V16d, F1)
+    summary: stripInvalidText(params.summary.slice(0, 200)),
     args: (sanitised as unknown as Json) ?? {},
-    error: params.error ? params.error.slice(0, 300) : null,
+    error: params.error ? stripInvalidText(params.error.slice(0, 300)) : null,
     duration_ms: params.durationMs ?? 0,
   });
 

@@ -209,6 +209,12 @@ export async function updatePaymentTodo(
     if (input.note !== undefined) updates.note = input.note;
   }
 
+  // Nothing to change (e.g. a paid todo sent only a title): an empty UPDATE matches no row, so
+  // answer with the todo as it is (V16d).
+  if (Object.keys(updates).length === 0) {
+    return mapPaymentTodo(existing);
+  }
+
   const { data: updated, error: updateError } = await ctx.db
     .from("payment_todos")
     .update(updates)
@@ -253,10 +259,11 @@ export async function deletePaymentTodo(
 
 /**
  * Marks a payment todo as paid:
- * 1. Inserts an expense row with spent_on = today, note = title, amount_bdt, category.
- * 2. If repeat === 'monthly', inserts the next open copy with nextMonthly due_on.
- * 3. Sets paid_on = today, expense_id, next_id.
- * 4. Returns { todo, expense, next, summary }.
+ * 1. Claims it: sets paid_on = today only where paid_on is still null (0 rows → 409 already_paid).
+ * 2. Inserts an expense row with spent_on = today, note = title, amount_bdt, category.
+ * 3. If repeat === 'monthly', inserts the next open copy with nextMonthly due_on.
+ * 4. Sets expense_id, next_id.
+ * 5. Returns { todo, expense, next, summary }.
  */
 export async function markPaymentPaid(
   ctx: Ctx,
@@ -289,9 +296,31 @@ export async function markPaymentPaid(
     );
   }
 
+  // 1. Claim the todo first (V16d): only an UPDATE that still finds paid_on null succeeds, so of
+  //    two callers at the same instant exactly one goes on to log the expense; the other gets
+  //    already_paid. Nothing is inserted before the claim.
+  const { data: claimed, error: claimError } = await ctx.db
+    .from("payment_todos")
+    .update({ paid_on: today })
+    .eq("id", id)
+    .eq("user_id", ctx.userId)
+    .is("paid_on", null)
+    .select()
+    .maybeSingle();
+
+  if (claimError) {
+    throw new Error(`Failed to mark payment as paid: ${claimError.message}`);
+  }
+  if (!claimed) {
+    throw new ConflictError(
+      "already_paid",
+      "This payment has already been marked as paid."
+    );
+  }
+
   const createdBy = ctx.actor.type === "agent" ? ctx.actor.name : "owner";
 
-  // 1. Create expense
+  // 2. Create expense (if it fails, the claim is released so the todo is open again)
   const { data: expenseData, error: expenseError } = await ctx.db
     .from("expenses")
     .insert({
@@ -306,10 +335,16 @@ export async function markPaymentPaid(
     .single();
 
   if (expenseError || !expenseData) {
+    await ctx.db
+      .from("payment_todos")
+      .update({ paid_on: null })
+      .eq("id", id)
+      .eq("user_id", ctx.userId)
+      .is("expense_id", null);
     throw new Error(`Failed to create expense for payment: ${expenseError?.message}`);
   }
 
-  // 2. If monthly, insert next copy
+  // 3. If monthly, insert next copy
   let nextRow: PaymentTodoRow | null = null;
   if (item.repeat === "monthly") {
     const nextDueOn = nextMonthly(item.due_on, today);
@@ -333,24 +368,38 @@ export async function markPaymentPaid(
     }
   }
 
-  // 3. Update current payment todo
+  // 4. Link the expense and the next copy to the claimed todo (undo reads these two ids)
   const { data: updatedItem, error: updateError } = await ctx.db
     .from("payment_todos")
     .update({
-      paid_on: today,
       expense_id: expenseData.id,
       next_id: nextRow ? nextRow.id : null,
     })
     .eq("id", id)
     .eq("user_id", ctx.userId)
+    .not("paid_on", "is", null) // an undo that raced in must not get expense_id attached to an open todo
     .select()
-    .single();
+    .maybeSingle();
 
   if (updateError || !updatedItem) {
-    throw new Error(`Failed to mark payment as paid: ${updateError?.message}`);
+    // Undone in between (0 rows) or the link failed: remove what this call created, so no
+    // orphan expense or next copy is left behind.
+    await ctx.db.from("expenses").delete().eq("id", expenseData.id).eq("user_id", ctx.userId);
+    if (nextRow) {
+      await ctx.db
+        .from("payment_todos")
+        .delete()
+        .eq("id", nextRow.id)
+        .eq("user_id", ctx.userId)
+        .is("paid_on", null);
+    }
+    if (updateError) {
+      throw new Error(`Failed to mark payment as paid: ${updateError.message}`);
+    }
+    throw new ConflictError("already_paid", "This payment was changed at the same time; try again.");
   }
 
-  // 4. Spending summary
+  // 5. Spending summary
   const summary = await getSpendingSummary(ctx, clock);
 
   return {

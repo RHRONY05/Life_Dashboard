@@ -1,5 +1,6 @@
 import { Ctx, assertScope } from "@/lib/ctx";
-import { escapeLike, exactNameMatches } from "@/lib/domain/like";
+import { exactNameMatches } from "@/lib/domain/like";
+import { isUniqueViolation } from "@/lib/db-errors";
 import { Database } from "@/types/database";
 import {
   CreateTrackerInput,
@@ -109,13 +110,12 @@ export async function createTracker(
 
   const nameTrimmed = input.name.trim();
 
-  // Check unique name case-insensitively for this user
+  // Check unique name case-insensitively for this user. All names are read and compared here, so
+  // the name never travels in a GET filter (a SQL-looking name was blocked by the gateway, F2).
   const { data: existingRows, error: existErr } = await ctx.db
     .from("trackers")
     .select("id, name")
-    .eq("user_id", ctx.userId)
-    .ilike("name", escapeLike(nameTrimmed))
-    .limit(20);
+    .eq("user_id", ctx.userId);
 
   if (existErr) throw existErr;
   if (exactNameMatches(existingRows, "name", nameTrimmed).length > 0) {
@@ -151,7 +151,16 @@ export async function createTracker(
     .select()
     .single();
 
-  if (createErr) throw createErr;
+  if (createErr) {
+    // Two creates with the same new name at once: the unique index stops the second (F4).
+    if (isUniqueViolation(createErr, "trackers_user_name_unique")) {
+      throw new ConflictError(
+        "DUPLICATE_TRACKER_NAME",
+        "You already have a tracker with this name"
+      );
+    }
+    throw createErr;
+  }
 
   // Insert initial items if any
   if (parsedItems.length > 0) {
@@ -311,8 +320,7 @@ export async function updateTracker(
         .from("trackers")
         .select("id, name")
         .eq("user_id", ctx.userId)
-        .ilike("name", escapeLike(trimmed))
-        .limit(20);
+        .neq("id", id);
 
       if (existErr) throw existErr;
       if (exactNameMatches(existingRows, "name", trimmed).length > 0) {
@@ -333,15 +341,26 @@ export async function updateTracker(
     updates.archived_at = input.archived ? new Date().toISOString() : null;
   }
 
-  const { data: updated, error: updateErr } = await ctx.db
-    .from("trackers")
-    .update(updates)
-    .eq("user_id", ctx.userId)
-    .eq("id", id)
-    .select()
-    .single();
+  // Nothing to change: answer with the tracker as it is (an empty UPDATE returns no row).
+  let updated: TrackerRow = tracker;
+  if (Object.keys(updates).length > 0) {
+    const { data, error: updateErr } = await ctx.db
+      .from("trackers")
+      .update(updates)
+      .eq("user_id", ctx.userId)
+      .eq("id", id)
+      .select()
+      .single();
 
-  if (updateErr) throw updateErr;
+    if (updateErr) {
+      // Two renames to the same new name at once: the unique index stops the second one.
+      if (isUniqueViolation(updateErr, "trackers_user_name_unique")) {
+        throw new ConflictError("DUPLICATE_TRACKER_NAME", "You already have a tracker with this name");
+      }
+      throw updateErr;
+    }
+    updated = data;
+  }
 
   // Calculate progress
   const { data: items } = await ctx.db
@@ -548,15 +567,21 @@ export async function updateTrackerItem(
     updates.note = input.note?.trim().slice(0, 1000) || null;
   }
 
-  const { data: updated, error: updateErr } = await ctx.db
-    .from("tracker_items")
-    .update(updates)
-    .eq("user_id", ctx.userId)
-    .eq("id", itemId)
-    .select()
-    .single();
+  // Nothing changes (e.g. set_item_status to the status it already has): an empty UPDATE returns
+  // no row (PGRST116), so answer with the item as it is (V16d, fuzz finding F3).
+  let updated: TrackerItemRow = item;
+  if (Object.keys(updates).length > 0) {
+    const { data, error: updateErr } = await ctx.db
+      .from("tracker_items")
+      .update(updates)
+      .eq("user_id", ctx.userId)
+      .eq("id", itemId)
+      .select()
+      .single();
 
-  if (updateErr) throw updateErr;
+    if (updateErr) throw updateErr;
+    updated = data;
+  }
 
   // Look up scheduled open task
   const { data: task } = await ctx.db
@@ -623,7 +648,8 @@ export async function scheduleTrackerItem(
   ctx: Ctx,
   itemId: string,
   input: ScheduleTrackerItemInput,
-  todayParam?: string
+  todayParam?: string,
+  isRetry = false
 ): Promise<{ task: TaskDto }> {
   // The linked task is created/moved on the tracker's behalf, so trackers:write is enough.
   assertScope(ctx, "trackers:write");
@@ -747,7 +773,15 @@ export async function scheduleTrackerItem(
     .select()
     .single();
 
-  if (insertErr) throw insertErr;
+  if (insertErr) {
+    // Two schedules of one item at once (a double click, or owner + agent): the unique index on
+    // tasks.tracker_item_id stops the second insert (F5). Run once more: it now finds the task the
+    // other call created and returns it (moved to this day if needed).
+    if (!isRetry && isUniqueViolation(insertErr, "tracker_item_id")) {
+      return scheduleTrackerItem(ctx, itemId, input, todayParam, true);
+    }
+    throw insertErr;
+  }
 
   return { task: mapTask(newTask) };
 }

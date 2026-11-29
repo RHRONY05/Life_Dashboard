@@ -37,7 +37,7 @@ import {
   Scope,
 } from "@/lib/schemas";
 import { todayIn, isValidCalendarDate } from "@/lib/domain/dates";
-import { escapeLike, exactNameMatches } from "@/lib/domain/like";
+import { exactNameMatches } from "@/lib/domain/like";
 import { ConflictError, NotFoundError } from "@/lib/errors";
 
 // Service imports
@@ -109,16 +109,15 @@ import {
   deleteNoteForAgent,
 } from "@/lib/services/notes";
 
-// Finds a person by id or by exact (case-insensitive) name; the name lookup never uses wildcards.
+// Finds a person by id or by exact (case-insensitive) name. Names are compared here, never sent in
+// a GET filter: the gateway in front of Supabase blocked SQL-looking names (fuzz finding F2).
 async function resolvePersonId(ctx: Ctx, nameOrId: string): Promise<string> {
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(nameOrId);
   let query = ctx.db.from("people").select("id, name").eq("user_id", ctx.userId);
   if (isUuid) {
     query = query.eq("id", nameOrId);
-  } else {
-    query = query.ilike("name", escapeLike(nameOrId.trim()));
   }
-  const { data: people, error } = await query.limit(20);
+  const { data: people, error } = await query;
   if (error) throw error;
   const person = (isUuid ? people : exactNameMatches(people, "name", nameOrId))?.[0];
   if (!person) {
@@ -127,7 +126,7 @@ async function resolvePersonId(ctx: Ctx, nameOrId: string): Promise<string> {
   return person.id;
 }
 
-// Finds one of Rony's lists by id or by exact (case-insensitive) name; the name lookup never uses wildcards.
+// Finds one of Rony's lists by id or by exact (case-insensitive) name (compared here, as above).
 async function resolveListId(ctx: Ctx, list: string): Promise<string> {
   return (await resolveList(ctx, list)).id;
 }
@@ -138,10 +137,8 @@ async function resolveList(ctx: Ctx, list: string): Promise<{ id: string; name: 
   let query = ctx.db.from("task_lists").select("id, name").eq("user_id", ctx.userId);
   if (isUuid) {
     query = query.eq("id", list);
-  } else {
-    query = query.ilike("name", escapeLike(list.trim()));
   }
-  const { data: listRows, error } = await query.limit(20);
+  const { data: listRows, error } = await query;
   if (error) throw error;
   const listRow = (isUuid ? listRows : exactNameMatches(listRows, "name", list))?.[0];
   if (!listRow) {
@@ -751,9 +748,10 @@ export function registerToolsForAgent(server: McpServer, ctx: Ctx): void {
           if (isUuid) {
             query = query.eq("id", a.todo);
           } else {
-            query = query.ilike("title", escapeLike(a.todo.trim())).is("paid_on", null);
+            // open todos only (at most 100); the title is compared here, not in a GET filter (F2)
+            query = query.is("paid_on", null);
           }
-          const { data: found, error } = await query.limit(20);
+          const { data: found, error } = await query;
           if (error) throw error;
           const items = isUuid ? (found ?? []) : exactNameMatches(found, "title", a.todo);
           if (items.length === 0) {

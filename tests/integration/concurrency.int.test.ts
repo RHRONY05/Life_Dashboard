@@ -1,7 +1,7 @@
 // Concurrency tests (V16): two callers act at the same instant against the real database.
 // Service level, as the e2e user. Each case runs the race ROUNDS times because a race is a matter
-// of timing, then asserts the invariant. A case that proves a real race is marked `it.fails`
-// with a comment naming the finding, so the suite stays green but the bug stays visible.
+// of timing, then asserts the invariant. Cases (a)-(d) found real races on 2026-11-29 (they were
+// `it.fails` until V16d fixed them); each comment names the finding and the fix.
 
 import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { createServerClient } from "@supabase/ssr";
@@ -11,7 +11,7 @@ import type { Ctx } from "@/lib/ctx";
 import { createNote, getNote, updateNote, updateNoteForAgent } from "@/lib/services/notes";
 import { createPaymentTodo, markPaymentPaid, listPaymentTodos } from "@/lib/services/payment-todos";
 import { createEntry, settlePerson, getPersonEntries } from "@/lib/services/money";
-import { createTask, getBoard } from "@/lib/services/tasks";
+import { createTask, getBoard, updateTask } from "@/lib/services/tasks";
 import { ConflictError } from "@/lib/errors";
 import { getAdminClient } from "@/lib/supabase/admin";
 
@@ -46,11 +46,10 @@ describe("Concurrency (V16): overlapping callers, real database", () => {
     await resetUserData(E2E_USER_ID);
   });
 
-  // (a) FINDING (2026-11-29): updateNote / updateNoteForAgent check `updated_at` in application code
-  // (SELECT, compare) and then UPDATE by id only, so two writers holding the same stale timestamp both
-  // pass the check and the second silently overwrites the first (lost update).
-  // Fix for the lead: make the UPDATE conditional (`.eq("updated_at", baseUpdatedAt)`) and treat 0 rows as `stale`.
-  it.fails("(a) owner and agent update the same note with the same expectedUpdatedAt: exactly one wins, no lost update", async () => {
+  // (a) FINDING (2026-11-29): updateNote / updateNoteForAgent checked `updated_at` in application code
+  // (SELECT, compare) and then updated by id only, so two writers holding the same timestamp both won
+  // (lost update). FIXED (V16d): the UPDATE itself carries `.eq("updated_at", <value read>)`; 0 rows -> `stale`.
+  it("(a) owner and agent update the same note with the same expectedUpdatedAt: exactly one wins, no lost update", async () => {
     let bothWon = 0;
     for (let i = 0; i < ROUNDS; i++) {
       const note = await createNote(owner, { title: `Race ${i}`, bodyMd: "start" });
@@ -68,12 +67,11 @@ describe("Concurrency (V16): overlapping callers, real database", () => {
     expect(bothWon).toBe(0);
   });
 
-  // (b) FINDING (2026-11-29): markPaymentPaid reads the todo, checks `paid_on`, inserts the expense and only
-  // then updates the todo, all unconditionally. Two callers at the same instant both see it open, so BOTH succeed
-  // and TWO expenses are created (money counted twice in Spending). Measured: wins=2, expenses=2 in round 0.
-  // Fix for the lead: claim the row first with a conditional update (`update ... where id = ? and paid_on is null
-  // returning *`, 0 rows -> ConflictError("already_paid")) before inserting the expense, or do it in one SQL function.
-  it.fails("(b) two mark_payment_paid on one todo in parallel: paid once, one expense", async () => {
+  // (b) FINDING (2026-11-29): markPaymentPaid read the todo, checked `paid_on`, inserted the expense and only
+  // then updated the todo, so two callers at the same instant both succeeded: two expenses (wins=2, expenses=2).
+  // FIXED (V16d): it first claims the row (`update set paid_on where id and paid_on is null returning *`);
+  // 0 rows -> ConflictError("already_paid"); only the winner inserts the expense.
+  it("(b) two mark_payment_paid on one todo in parallel: paid once, one expense", async () => {
     const outcomes: string[] = [];
     for (let i = 0; i < ROUNDS; i++) {
       const todo = await createPaymentTodo(owner, { title: `Donation ${i}`, amount: 100 + i, category: "giving", dueOn: "2026-12-31" });
@@ -88,14 +86,11 @@ describe("Concurrency (V16): overlapping callers, real database", () => {
     expect(open.open.length).toBe(0);
   });
 
-  // (c) FINDING (2026-11-29): the unique index keeps the data right (one person row, verified below), but the loser of
-  // the race gets the raw Postgres error 23505 "duplicate key value violates unique constraint people_user_name_unique"
-  // (4 of 4 rounds). Through MCP that becomes `server_error`, in the UI a 500. Fix for the lead: in createEntry, catch
-  // code 23505 on the people insert, re-select the person and carry on (or throw ConflictError).
-  // people has a unique index on (user_id, lower(name)), so two people can never exist. The question
-  // is only whether the loser gets a clean outcome. createEntry does SELECT-then-INSERT, so the loser
-  // hits the unique index. Reported as a finding if it surfaces a raw database error instead of an app error.
-  it.fails("(c) two createEntry for the same NEW person: one person row, both entries kept or a clean conflict", async () => {
+  // (c) FINDING (2026-11-29): the unique index kept one person row, but the loser of the race got the raw
+  // Postgres error 23505 (4 of 4 rounds), i.e. `server_error` in MCP and a 500 in the UI.
+  // FIXED (V16d): createEntry's find-or-create catches 23505 on the people insert, reads the person the
+  // winner created and adds its entry to it, so both entries are kept.
+  it("(c) two createEntry for the same NEW person: one person row, both entries kept or a clean conflict", async () => {
     const seen: string[] = [];
     for (let i = 0; i < ROUNDS; i++) {
       const name = `Racer ${i}`;
@@ -105,6 +100,10 @@ describe("Concurrency (V16): overlapping callers, real database", () => {
       ]);
       const { data: people } = await getAdminClient().from("people").select("id").eq("user_id", E2E_USER_ID).ilike("name", name);
       expect(people?.length, `round ${i}: people rows`).toBe(1);
+      // Since V16d both calls succeed and both entries are on the one person.
+      const fulfilled = results.filter((r) => r.status === "fulfilled").length;
+      const { data: entries } = await getAdminClient().from("iou_entries").select("id").eq("person_id", people![0].id);
+      expect([fulfilled, entries?.length], `round ${i}: fulfilled, entries`).toEqual([2, 2]);
       for (const r of results) {
         if (r.status === "rejected") {
           const reason = r.reason as { code?: string; message?: string };
@@ -117,13 +116,12 @@ describe("Concurrency (V16): overlapping callers, real database", () => {
     expect(seen.filter((s) => s.includes("raw DB error")), seen.join(" | ")).toEqual([]);
   });
 
-  // (d) FINDING (2026-11-29): createTask reads max(position) and inserts max+1 with no lock and no unique index, so
-  // parallel adds all get the same position (measured: 1,1,1,1,1,1,1,1,1,1 = 1 distinct of 10). Nothing breaks and the
-  // board still lists them in a stable order (asserted below), but reorder_task / up-down swaps between equal positions
-  // do nothing visible, and ties are broken by the database, not by the app. Fix for the lead: add `created_at` as the
-  // tie-break in the board ordering, or allocate positions in SQL (`coalesce(max(position),0)+1` inside the insert).
-  // createTask reads the max position and inserts max+1, with no lock and no unique index.
-  it.fails("(d) 10 parallel add_task to the same day: 10 tasks, positions distinct (or deterministic order)", async () => {
+  // (d) FINDING (2026-11-29): createTask reads max(position) and inserts max+1 with no lock, so parallel adds got
+  // the same position (1,1,1,1,1,1,1,1,1,1), ties were broken by the database, and reorder between equal positions
+  // did nothing visible. FIXED (V16d, no migration): positions may still tie, but every task query orders by
+  // position, then created_at, then id (deterministic, creation order), and reorder renumbers the home when the
+  // two positions are equal (reorderUpdates), so moving a task always works.
+  it("(d) 10 parallel add_task to the same day: 10 tasks, deterministic creation order, reorder works on ties", async () => {
     const today = "2026-11-30";
     const created = await Promise.all(
       Array.from({ length: 10 }, (_, i) => createTask(i % 2 ? owner : agent, { title: `Parallel ${i}`, dueOn: "today" }, today))
@@ -133,13 +131,26 @@ describe("Concurrency (V16): overlapping callers, real database", () => {
     const tasks = board.columns.today;
     expect(tasks.length).toBe(10);
     const positions = tasks.map((t) => t.position);
-    const distinct = new Set(positions).size;
-    console.log(`[concurrency d] positions: ${positions.join(",")} (distinct ${distinct}/10)`);
-    // Order must be deterministic whatever happens: sorted by position, ties broken by creation.
-    const again = (await getBoard(owner, today)).columns.today.map((t) => t.id);
-    expect(again).toEqual(tasks.map((t) => t.id));
-    // FINDING if this fails: duplicate positions (see report).
-    expect(distinct, `positions ${positions.join(",")}`).toBe(10);
+    console.log(`[concurrency d] positions: ${positions.join(",")} (distinct ${new Set(positions).size}/10)`);
+
+    // Order is deterministic: the same on every read ...
+    const ids = tasks.map((t) => t.id);
+    expect((await getBoard(owner, today)).columns.today.map((t) => t.id)).toEqual(ids);
+    // ... and it is position, then creation time, then id.
+    const { data: rows } = await getAdminClient().from("tasks").select("id, position, created_at").in("id", ids);
+    const expected = [...(rows ?? [])]
+      .sort((a, b) => a.position - b.position || (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.id < b.id ? -1 : 1))
+      .map((r) => r.id);
+    expect(ids).toEqual(expected);
+
+    // Reorder works even between equal positions: move the first task down, it becomes second.
+    await updateTask(owner, ids[0], { reorder: "down" }, today);
+    const afterDown = (await getBoard(owner, today)).columns.today.map((t) => t.id);
+    expect(afterDown.slice(0, 2)).toEqual([ids[1], ids[0]]);
+    expect(afterDown.slice(2)).toEqual(ids.slice(2));
+    // ... and back up again.
+    await updateTask(owner, ids[0], { reorder: "up" }, today);
+    expect((await getBoard(owner, today)).columns.today.map((t) => t.id)).toEqual(ids);
   });
 
   // (e) settle_person reads the balance, then inserts a settling entry of that size. An entry added in

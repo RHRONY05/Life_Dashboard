@@ -8,6 +8,7 @@ import {
 } from "@/lib/errors";
 import { AuthError } from "@/lib/auth";
 import { PastDateError } from "@/lib/domain/dates";
+import { isUniqueViolation } from "@/lib/db-errors";
 
 export function handleApiError(err: unknown): NextResponse {
   if (err instanceof AuthError || err instanceof UnauthorizedError) {
@@ -57,6 +58,14 @@ export function handleApiError(err: unknown): NextResponse {
         error: "conflict",
         details: { reason: err.reason, ...(err.details || {}) },
       },
+      { status: 409 }
+    );
+  }
+
+  // A unique-index race a service did not handle itself (V16d): a clash, not a server fault.
+  if (isUniqueViolation(err)) {
+    return NextResponse.json(
+      { error: "conflict", details: { reason: "duplicate" } },
       { status: 409 }
     );
   }

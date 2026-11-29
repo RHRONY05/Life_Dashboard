@@ -166,25 +166,6 @@ test.describe("MCP fuzz (every tool, hostile arguments)", () => {
 
     // ---- 4. run with a per-key pace ----------------------------------------------------------
     const failures: string[] = [];
-    const knownFindings: string[] = [];
-    // Real bugs this fuzz run found that need a change outside input validation (see 09-TESTING.md
-    // "Known fuzz findings"). They are reported on every run but do not fail it; once fixed they simply
-    // stop appearing. Anything else that fails is new and fails the test.
-    const KNOWN: Array<{ id: string; match: (tool: string, argsJson: string) => boolean }> = [
-      // NUL (U+0000) or a lone surrogate in any string: Postgres refuses it (22P05) or PostgREST says
-      // "Empty or invalid json"; the audit row cannot be stored either. Fix: reject in runTool's validation step.
-      // The args are JSON text here, so these characters show up as six-character escapes.
-      { id: "F1 NUL / lone surrogate in a string", match: (_t, a) => a.includes("\\u0000") || /\\ud[89ab][0-9a-f]{2}/i.test(a) },
-      // A name that looks like SQL in a GET filter is blocked by Supabase's Cloudflare WAF, which answers with an
-      // HTML page that surfaces as server_error. Fix: map non-JSON gateway errors, or look names up with POST/RPC.
-      { id: "F2 SQL-looking text blocked by the Cloudflare WAF", match: (_t, a) => /drop table|\)\,\(|OR '1'='1|IS NOT NULL --/i.test(a) },
-      // Setting a tracker item to the status it already has runs an empty UPDATE ... .single() (PGRST116).
-      { id: "F3 set_item_status to the current status", match: (t) => t === "set_item_status" },
-      // Race, not input: two keys call create_tracker "fuzz" / schedule_item for the same item at the same time; the
-      // loser hits the unique index and the raw 23505 surfaces as server_error (same cause as concurrency test (c)).
-      { id: "F4 create_tracker same-name race (raw 23505)", match: (t, a) => t === "create_tracker" && a.includes('"name":"fuzz"') },
-      { id: "F5 schedule_item same-item race (raw 23505)", match: (t) => t === "schedule_item" },
-    ];
     const stats = { calls: 0, ok: 0, byPrefix: {} as Record<string, number>, jsonRpcErrors: 0, maxMs: 0 };
     const stamps = secrets.map(() => [] as number[]);
 
@@ -194,9 +175,7 @@ test.describe("MCP fuzz (every tool, hostile arguments)", () => {
       const where = `${job.tool} [${job.c.label}]`;
       const fail = (why: string) => {
         const line = `${where}: ${why}\n    args: ${job.c.argsJson.slice(0, 300)}\n    reply: ${r.raw.slice(0, 400)}`;
-        const k = why.includes("server_error") ? KNOWN.find((x) => x.match(job.tool, job.c.argsJson)) : undefined;
-        if (k) knownFindings.push(`[${k.id}] ${where}`);
-        else failures.push(line);
+        failures.push(line);
       };
       if (r.status >= 500) return fail(`HTTP ${r.status}`);
       if (r.status !== 200) return fail(`unexpected HTTP ${r.status}`);
@@ -286,8 +265,6 @@ test.describe("MCP fuzz (every tool, hostile arguments)", () => {
 
     console.log(`[fuzz] tools=${tools.length} calls=${stats.calls} ok=${stats.ok} errors-by-prefix=${JSON.stringify(stats.byPrefix)} jsonrpc-errors=${stats.jsonRpcErrors} slowest=${stats.maxMs}ms`);
     console.log(`[fuzz] protocol cases: ${protoOut.join(" | ")}`);
-    console.log(`[fuzz] known findings still reproducing: ${knownFindings.length}`);
-    for (const k of knownFindings) console.log(`[fuzz] KNOWN ${k}`);
     console.log(`[fuzz] failures: ${failures.length}`);
     for (const f of failures) console.log(`[fuzz] FAIL ${f}`);
 

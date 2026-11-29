@@ -35,7 +35,7 @@ passed in as arguments. Each section ends with the unit tests it needs. The exam
 | `= tomorrow` | `tomorrow` |
 | `> tomorrow` | `later` (not on the board; it appears when its day becomes Tomorrow) |
 
-`buildBoard(tasks, dates)` → the `GET /api/board` shape. Inside each column: open tasks by `position` asc, then done tasks by `doneAt` asc. `olderUnfinished`: open `older` tasks by `dueOn` asc, then `position`, max 50.
+`buildBoard(tasks, dates)` → the `GET /api/board` shape. Inside each column: open tasks by `position` asc, then done tasks by `doneAt` asc. Positions are `max + 1` read then written, so two tasks added at the same instant can share one; every task query orders `position, created_at, id` and the sorts are stable, so ties always show oldest first (V16d). `reorderUpdates(ordered, id, dir)` (`domain/board.ts`) gives the position writes for up/down: a swap, or, when any position in the home ties, a renumber of the whole home 1..n in its shown order with the move applied. `olderUnfinished`: open `older` tasks by `dueOn` asc, then `position`, max 50.
 `columnCounts(tasks)` → `{ done, total }` → header "3 of 7 done" (hidden when total = 0).
 
 `moveTargets(task, column)`:
@@ -228,7 +228,7 @@ Parse `itemsText` line by line: trim; skip empty lines; `## <text>` sets the cur
 **Tests (`trackers.test.ts`):** the example; a line before any `##` has group null; `"A | not a url"` stays one title; 301 lines throws; progress with skipped items.
 
 ## 6. Audit text (`domain/audit.ts`)
-`sanitiseArgs(args)`: deep copy; drop keys matching `/key|secret|token|password|authorization/i`; strings > 200 chars are cut and end with `…`; arrays > 20 items keep the first 20 plus `{"_truncated": <rest>}`; if the JSON is still > 2048 bytes → `{ "_truncated": true, "keys": [top-level keys] }`.
+`sanitiseArgs(args)`: deep copy; drop keys matching `/key|secret|token|password|authorization/i`; strings > 200 chars are cut and end with `…`; NUL (U+0000) and lone surrogates are removed from every string and key, after the cut (which can split an emoji), so the row can always be stored (V16d; `recordAudit` does the same for `summary`, `error`, `key_name`); arrays > 20 items keep the first 20 plus `{"_truncated": <rest>}`; if the JSON is still > 2048 bytes → `{ "_truncated": true, "keys": [top-level keys] }`.
 `summarise(tool, args, result)` (≤ 200 chars), built after the call:
 | Tool | Summary |
 |---|---|

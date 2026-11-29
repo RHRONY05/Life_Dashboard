@@ -150,6 +150,46 @@ async function computeNotePath(ctx: Ctx, note: NoteRow): Promise<string> {
   return titles.join(" / ");
 }
 
+/**
+ * Optimistic concurrency, enforced by the database (V16d): the UPDATE only matches while the row
+ * still has the `updated_at` the caller read, so of two writers holding the same timestamp exactly
+ * one wins. Returns the updated row, or null when someone else saved in between (0 rows).
+ * `readUpdatedAt` must be the value read from the row (the exact database string).
+ */
+async function updateNoteIfUnchanged(
+  ctx: Ctx,
+  id: string,
+  readUpdatedAt: string,
+  updates: Partial<NoteRow>
+): Promise<NoteRow | null> {
+  const { data, error } = await ctx.db
+    .from("notes")
+    .update(updates)
+    .eq("user_id", ctx.userId)
+    .eq("id", id)
+    .eq("updated_at", readUpdatedAt)
+    .select()
+    .maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+/** The `stale` conflict, carrying the note as it is now (so the UI can show the newer version). */
+async function staleNoteConflict(ctx: Ctx, id: string): Promise<Error> {
+  const { data: fresh, error } = await ctx.db
+    .from("notes")
+    .select("*")
+    .eq("user_id", ctx.userId)
+    .eq("id", id)
+    .maybeSingle();
+  if (error) return error;
+  if (!fresh) return new NotFoundError("Note not found");
+  const path = await computeNotePath(ctx, fresh);
+  return new ConflictError("stale", "Note has been modified elsewhere", {
+    note: mapNote(fresh, path),
+  });
+}
+
 export async function getNote(ctx: Ctx, id: string): Promise<NoteDto> {
   assertScope(ctx, "notes:read");
 
@@ -359,15 +399,9 @@ export async function updateNote(
     updates.prev_at = null;
   }
 
-  const { data: updated, error: updateErr } = await ctx.db
-    .from("notes")
-    .update(updates)
-    .eq("user_id", ctx.userId)
-    .eq("id", id)
-    .select()
-    .single();
-
-  if (updateErr) throw updateErr;
+  // Conditional on the timestamp read above: a save that landed after the check loses nothing.
+  const updated = await updateNoteIfUnchanged(ctx, id, existing.updated_at, updates);
+  if (!updated) throw await staleNoteConflict(ctx, id);
 
   // Clean up unreferenced storage images older than 10 mins (keeping doc, prev_doc, body_md)
   try {
@@ -516,23 +550,16 @@ export async function undoAgentEdit(ctx: Ctx, id: string): Promise<NoteDto> {
     throw new ConflictError("nothing_to_undo", "No agent edit to undo");
   }
 
-  const { data: updated, error: updateErr } = await ctx.db
-    .from("notes")
-    .update({
-      doc: existing.prev_doc,
-      body_md: existing.prev_body_md || "",
-      prev_doc: null,
-      prev_body_md: null,
-      prev_by: null,
-      prev_at: null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("user_id", ctx.userId)
-    .eq("id", id)
-    .select()
-    .single();
-
-  if (updateErr) throw updateErr;
+  const updated = await updateNoteIfUnchanged(ctx, id, existing.updated_at, {
+    doc: existing.prev_doc,
+    body_md: existing.prev_body_md || "",
+    prev_doc: null,
+    prev_body_md: null,
+    prev_by: null,
+    prev_at: null,
+    updated_at: new Date().toISOString(),
+  });
+  if (!updated) throw await staleNoteConflict(ctx, id);
 
   const path = await computeNotePath(ctx, updated);
   return mapNote(updated, path);
@@ -863,52 +890,63 @@ export async function createNoteForAgent(
   };
 }
 
+/** The snapshot an agent edit keeps for "Undo agent edit" (prev_* columns). */
+function prevSnapshot(ctx: Ctx, row: NoteRow): Partial<NoteRow> {
+  return {
+    prev_doc: row.doc,
+    prev_body_md: row.body_md,
+    prev_by: ctx.actor.type === "agent" ? ctx.actor.name : "owner",
+    prev_at: new Date().toISOString(),
+  };
+}
+
+/**
+ * append_to_note: the agent sends no timestamp, so the edit is made conditional on the
+ * `updated_at` this call read itself. If someone saved in between, it reads the page again and
+ * appends to the new text (once); a second clash answers `stale` rather than overwrite anything.
+ */
 export async function appendToNote(
   ctx: Ctx,
   input: { note: string; markdown: string; underHeading?: string }
 ): Promise<AgentEditResult> {
   assertScope(ctx, "notes:write");
 
-  const { id, row, path } = await resolveNoteInDb(ctx, input.note);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { id, row, path } = await resolveNoteInDb(ctx, input.note);
 
-  if (input.underHeading) {
-    const clean = input.underHeading.replace(/^#{1,3}\s*/, "").trim().toLowerCase();
-    const headings = headingsOf(row.body_md);
-    const found = headings.some((h) => h.text.toLowerCase() === clean);
-    if (!found) {
-      const available = headings.map((h) => h.text).join(", ");
-      throw new NotFoundError(
-        `heading "${input.underHeading}" (headings: ${available || "none"})`
-      );
+    if (input.underHeading) {
+      const clean = input.underHeading.replace(/^#{1,3}\s*/, "").trim().toLowerCase();
+      const headings = headingsOf(row.body_md);
+      const found = headings.some((h) => h.text.toLowerCase() === clean);
+      if (!found) {
+        const available = headings.map((h) => h.text).join(", ");
+        throw new NotFoundError(
+          `heading "${input.underHeading}" (headings: ${available || "none"})`
+        );
+      }
+    }
+
+    const newBodyMd = appendToSection(row.body_md, input.markdown, input.underHeading);
+
+    const updated = await updateNoteIfUnchanged(ctx, id, row.updated_at, {
+      body_md: newBodyMd,
+      doc: null,
+      ...prevSnapshot(ctx, row),
+      updated_at: new Date().toISOString(),
+    });
+
+    if (updated) {
+      return {
+        id: updated.id,
+        title: updated.title,
+        path,
+        updatedAt: updated.updated_at,
+      };
     }
   }
 
-  const newBodyMd = appendToSection(row.body_md, input.markdown, input.underHeading);
-
-  const { data: updated, error } = await ctx.db
-    .from("notes")
-    .update({
-      body_md: newBodyMd,
-      doc: null,
-      prev_doc: row.doc,
-      prev_body_md: row.body_md,
-      prev_by: ctx.actor.type === "agent" ? ctx.actor.name : "owner",
-      prev_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("user_id", ctx.userId)
-    .eq("id", id)
-    .select()
-    .single();
-
-  if (error) throw error;
-
-  return {
-    id: updated.id,
-    title: updated.title,
-    path,
-    updatedAt: updated.updated_at,
-  };
+  const { id } = await resolveNoteInDb(ctx, input.note);
+  throw await staleNoteConflict(ctx, id);
 }
 
 export async function replaceNoteSection(
@@ -924,7 +962,7 @@ export async function replaceNoteSection(
 
   const { id, row, path } = await resolveNoteInDb(ctx, input.note);
 
-  // Optimistic concurrency check
+  // Optimistic concurrency check (fast answer); the UPDATE below enforces it in the database.
   if (new Date(row.updated_at).getTime() !== new Date(input.expectedUpdatedAt).getTime()) {
     throw new ConflictError("stale", "Note has been modified elsewhere", {
       note: mapNote(row, path),
@@ -943,23 +981,13 @@ export async function replaceNoteSection(
 
   const newBodyMd = replaceSection(row.body_md, input.heading, input.markdown);
 
-  const { data: updated, error } = await ctx.db
-    .from("notes")
-    .update({
-      body_md: newBodyMd,
-      doc: null,
-      prev_doc: row.doc,
-      prev_body_md: row.body_md,
-      prev_by: ctx.actor.type === "agent" ? ctx.actor.name : "owner",
-      prev_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("user_id", ctx.userId)
-    .eq("id", id)
-    .select()
-    .single();
-
-  if (error) throw error;
+  const updated = await updateNoteIfUnchanged(ctx, id, row.updated_at, {
+    body_md: newBodyMd,
+    doc: null,
+    ...prevSnapshot(ctx, row),
+    updated_at: new Date().toISOString(),
+  });
+  if (!updated) throw await staleNoteConflict(ctx, id);
 
   return {
     id: updated.id,
@@ -969,6 +997,11 @@ export async function replaceNoteSection(
   };
 }
 
+/**
+ * update_note: with `expectedUpdatedAt` a concurrent save answers `stale`. Without it the agent
+ * asked to overwrite, but the undo snapshot must still be the text it replaced, so a clash
+ * re-reads the page and tries once more (then answers `stale`).
+ */
 export async function updateNoteForAgent(
   ctx: Ctx,
   input: {
@@ -980,48 +1013,43 @@ export async function updateNoteForAgent(
 ): Promise<AgentEditResult> {
   assertScope(ctx, "notes:write");
 
-  const { id, row, path } = await resolveNoteInDb(ctx, input.note);
+  const attempts = input.expectedUpdatedAt ? 1 : 2;
+  let lastId = "";
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const { id, row, path } = await resolveNoteInDb(ctx, input.note);
+    lastId = id;
 
-  if (
-    input.expectedUpdatedAt &&
-    new Date(row.updated_at).getTime() !== new Date(input.expectedUpdatedAt).getTime()
-  ) {
-    throw new ConflictError("stale", "Note has been modified elsewhere", {
-      note: mapNote(row, path),
-    });
+    if (
+      input.expectedUpdatedAt &&
+      new Date(row.updated_at).getTime() !== new Date(input.expectedUpdatedAt).getTime()
+    ) {
+      throw new ConflictError("stale", "Note has been modified elsewhere", {
+        note: mapNote(row, path),
+      });
+    }
+
+    const updates: Partial<NoteRow> & { updated_at: string } = {
+      updated_at: new Date().toISOString(),
+      ...prevSnapshot(ctx, row),
+    };
+
+    if (input.title !== undefined) updates.title = input.title.trim();
+    if (input.markdown !== undefined) {
+      updates.body_md = input.markdown;
+      updates.doc = null;
+    }
+
+    const updated = await updateNoteIfUnchanged(ctx, id, row.updated_at, updates);
+    if (updated) {
+      const newPath = await computeNotePath(ctx, updated);
+      return {
+        id: updated.id,
+        title: updated.title,
+        path: newPath,
+        updatedAt: updated.updated_at,
+      };
+    }
   }
 
-  const updates: Partial<NoteRow> & { updated_at: string } = {
-    updated_at: new Date().toISOString(),
-    prev_doc: row.doc,
-    prev_body_md: row.body_md,
-    prev_by: ctx.actor.type === "agent" ? ctx.actor.name : "owner",
-    prev_at: new Date().toISOString(),
-  };
-
-  if (input.title !== undefined) updates.title = input.title.trim();
-  if (input.markdown !== undefined) {
-    updates.body_md = input.markdown;
-    updates.doc = null;
-  }
-
-  const { data: updated, error } = await ctx.db
-    .from("notes")
-    .update(updates)
-    .eq("user_id", ctx.userId)
-    .eq("id", id)
-    .select()
-    .single();
-
-  if (error) throw error;
-
-  const newPath = await computeNotePath(ctx, updated);
-
-  return {
-    id: updated.id,
-    title: updated.title,
-    path: newPath,
-    updatedAt: updated.updated_at,
-  };
+  throw await staleNoteConflict(ctx, lastId);
 }
-

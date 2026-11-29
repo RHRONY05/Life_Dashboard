@@ -14,7 +14,7 @@ import {
   assertNotPast,
   PastDateError,
 } from "@/lib/domain/dates";
-import { BoardResponse, buildBoard } from "@/lib/domain/board";
+import { BoardResponse, buildBoard, reorderUpdates } from "@/lib/domain/board";
 import { ConflictError, InvalidInputError, NotFoundError } from "@/lib/errors";
 
 type TaskRow = Database["public"]["Tables"]["tasks"]["Row"];
@@ -52,7 +52,9 @@ export async function listTasks(
     .select("*")
     .eq("user_id", ctx.userId)
     .eq("due_on", resolvedDay)
-    .order("position", { ascending: true });
+    .order("position", { ascending: true })
+    .order("created_at", { ascending: true })
+    .order("id", { ascending: true });
 
   if (error) {
     throw error;
@@ -77,7 +79,13 @@ export async function getBoard(
     .from("tasks")
     .select("*")
     .eq("user_id", ctx.userId)
-    .not("due_on", "is", null);
+    .not("due_on", "is", null)
+    // Two tasks added at the same instant can share a position (positions are max + 1, read then
+    // written). Ties go to the older task, then the id, so the order never changes between reads;
+    // buildBoard's sorts are stable and keep this order for equal positions (V16d).
+    .order("position", { ascending: true })
+    .order("created_at", { ascending: true })
+    .order("id", { ascending: true });
 
   if (error) {
     throw error;
@@ -365,35 +373,28 @@ export async function updateTask(
       query = query.is("done_at", null);
     }
 
-    const { data: siblings } = await query.order("position", { ascending: true });
+    const { data: siblings } = await query
+      .order("position", { ascending: true })
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true });
     if (!siblings || siblings.length <= 1) {
       return mapTask(task);
     }
 
-    const currentIndex = siblings.findIndex((s) => s.id === task.id);
-    if (currentIndex === -1) return mapTask(task);
-
-    const targetIndex =
-      input.reorder === "up" ? currentIndex - 1 : currentIndex + 1;
-
-    if (targetIndex < 0 || targetIndex >= siblings.length) {
+    // Swap with the neighbour; equal positions renumber the home (reorderUpdates). [] = edge.
+    const writes = reorderUpdates(siblings, task.id, input.reorder);
+    if (writes.length === 0) {
       return mapTask(task); // No-op at the boundary
     }
 
-    const swapTarget = siblings[targetIndex];
-
-    // Swap positions
-    await ctx.db
-      .from("tasks")
-      .update({ position: swapTarget.position })
-      .eq("id", task.id)
-      .eq("user_id", ctx.userId);
-
-    await ctx.db
-      .from("tasks")
-      .update({ position: task.position })
-      .eq("id", swapTarget.id)
-      .eq("user_id", ctx.userId);
+    for (const w of writes) {
+      const { error: posErr } = await ctx.db
+        .from("tasks")
+        .update({ position: w.position })
+        .eq("id", w.id)
+        .eq("user_id", ctx.userId);
+      if (posErr) throw posErr;
+    }
 
     const { data: updated } = await ctx.db
       .from("tasks")
@@ -409,6 +410,12 @@ export async function updateTask(
   const updates: Partial<TaskRow> = {};
   if (input.title !== undefined) updates.title = input.title;
   if (input.note !== undefined) updates.note = input.note;
+
+  // Nothing to change ({} from the owner route): an empty UPDATE returns no row, so answer with
+  // the task as it is (V16d).
+  if (Object.keys(updates).length === 0) {
+    return mapTask(task);
+  }
 
   const { data, error } = await ctx.db
     .from("tasks")
@@ -463,7 +470,9 @@ export async function moveUnfinished(
     .lt("due_on", todayStr)
     .is("done_at", null)
     .order("due_on", { ascending: true })
-    .order("position", { ascending: true });
+    .order("position", { ascending: true })
+    .order("created_at", { ascending: true })
+    .order("id", { ascending: true });
 
   if (error) throw error;
   if (!unfinished || unfinished.length === 0) {

@@ -7,10 +7,10 @@ lives in `src/lib/services/*`, which the MCP tools reuse.
 All routes: JSON in/out. Errors are `{ error: string, details?: unknown }`:
 | Status | `error` | When |
 |---|---|---|
-| 400 | `invalid_input` | Zod failed (`details` = flattened issues) |
+| 400 | `invalid_input` | Zod failed (`details` = flattened issues). Every string in the shared schemas is `cleanString()`: a NUL (U+0000) or a lone surrogate anywhere (also inside a note's `doc`) fails with the issue `text contains invalid characters` (V16d) |
 | 401 | `unauthorized` | no session / not `ALLOWED_EMAIL` |
 | 404 | `not_found` | id doesn't exist **for this user** |
-| 409 | `conflict` | rule broken (moving a done task, scheduling a done item, duplicate name, limit reached); `details.reason` says which |
+| 409 | `conflict` | an unhandled unique-index race on any owner route answers `details.reason: "duplicate"` (V16d); otherwise a rule broken (moving a done task, scheduling a done item, duplicate name, limit reached); `details.reason` says which |
 | 500 | `server_error` | unexpected (log the cause server-side, never return it) |
 
 Dates in and out are `YYYY-MM-DD` strings in `APP_TIMEZONE`. Timestamps are ISO strings. `DayRef` = `"today" | "tomorrow" | YYYY-MM-DD`.
@@ -36,7 +36,7 @@ type Link = { id; title; url; icon };
 Output (built by `domain/board.ts`, 07 §2):
 ```ts
 { dates: { yesterday, today, tomorrow },
-  columns: { yesterday: Task[]; today: Task[]; tomorrow: Task[] },   // open first (by position), then done (by doneAt)
+  columns: { yesterday: Task[]; today: Task[]; tomorrow: Task[] },   // open first (by position, ties: older first, then id), then done (by doneAt)
   olderUnfinished: Task[] }                                          // due_on < yesterday, open, oldest first, max 50
 ```
 The Today page calls this when the client refetches (midnight / tab visible again). The first render calls the service directly.
@@ -49,7 +49,8 @@ Output: `Task` (201).
 Input (exactly one of these groups):
 - `{ done: boolean }`: tick or un-tick (also syncs the linked tracker item, 03 Rules)
 - `{ moveTo: "today" | "tomorrow" | { listId: uuid } }`: move to a day or into a list (409 `task_done` if done; no-op 200 if it's already there)
-- `{ reorder: "up" | "down" }`: swap with the neighbour in its day or list (no-op at the ends)
+- `{ reorder: "up" | "down" }`: swap with the neighbour in its day or list (no-op at the ends). Two tasks added at the same instant can share a position; then the home is renumbered in its shown order with the two swapped, so the move always shows (V16d)
+- `{}` (nothing to change) → `200` with the task unchanged (no empty UPDATE; V16d)
 - `{ title?: string, note?: string|null }`: edit
 Output: `Task`.
 
@@ -80,7 +81,7 @@ The client builds the tree from the flat list (`buildTree`, 07 §8.8).
 ### `GET /api/notes/[id]?since=<updatedAt>` → `Note`, or **204** when `since` equals the row's `updated_at` (cheap check for the 60 s refresh, 07 §8.9)
 ### `PATCH /api/notes/[id]` input `{ baseUpdatedAt, title?, doc?, bodyMd?, parentId?: uuid|null, pinned?: boolean }` → `Note`
 `parentId` moves the page (409 `cycle` / `too_deep`); `pinned` → 6th pin is 409 `limit_reached`. Every PATCH for a page goes through that page's save queue in the browser (07 §8.9), so a move or pin never makes the next text save stale.
-`baseUpdatedAt` ≠ the row's `updated_at` → 409 `{ error: "conflict", details: { reason: "stale", note: Note } }`.
+`baseUpdatedAt` ≠ the row's `updated_at` → 409 `{ error: "conflict", details: { reason: "stale", note: Note } }`. The UPDATE itself is conditional on the `updated_at` read (`.eq("updated_at", …)`), so of two saves holding the same timestamp exactly one wins and the other gets this 409 with the winner's note (V16d).
 After a successful save, removes unreferenced images (07 §8.5). `doc` over 1 MB or more than 30 image refs → 400 `too_large`.
 ### `DELETE /api/notes/[id]` → 204 (its sub-pages and all their images are deleted too)
 ### `POST /api/notes/[id]/undo-agent-edit` → `Note` (restores `prev_doc`/`prev_body_md`, clears `prev_*`). No snapshot → 409 `nothing_to_undo`.
@@ -160,7 +161,7 @@ type PaymentTodo = { id; title; amount: number; category: Category; dueOn: strin
 ### `POST /api/payment-todos` input `{ title (1–80), amount, category? (default giving), dueOn?, repeat?, note? }` → `PaymentTodo` (201). 101st open → 409 `limit_reached`.
 ### `PATCH /api/payment-todos/[id]` any input field → `PaymentTodo` (paid items: only `note`)
 ### `DELETE /api/payment-todos/[id]` → 204 (its expense stays)
-### `POST /api/payment-todos/[id]/paid` → `{ todo: PaymentTodo; expense: Expense; next: PaymentTodo|null; summary: SpendingSummary }`. Already paid → 409 `already_paid`.
+### `POST /api/payment-todos/[id]/paid` → `{ todo: PaymentTodo; expense: Expense; next: PaymentTodo|null; summary: SpendingSummary }`. Already paid → 409 `already_paid`. The todo is claimed first (`paid_on` set only where it is still null), so two requests at once log one expense and the second gets 409 `already_paid` (V16d). If an undo lands between the claim and the link step, the expense and next copy just created are removed and the call answers 409 `already_paid`.
 ### `POST /api/payment-todos/[id]/unpaid` → `{ todo: PaymentTodo; summary: SpendingSummary }` (Undo; 03 rules)
 
 ## Export

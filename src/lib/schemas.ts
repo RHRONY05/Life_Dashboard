@@ -1,26 +1,31 @@
 import { z } from "zod";
 import { isValidCalendarDate } from "@/lib/domain/dates";
+import { containsInvalidText, hasInvalidText, INVALID_TEXT_MESSAGE } from "@/lib/domain/text";
+
+/**
+ * A string Postgres can store: no NUL (U+0000) and no lone surrogate (V16d, fuzz finding F1).
+ * Every string in these schemas is built from it, so the owner routes answer 400 invalid_input
+ * instead of a 500. (The MCP door checks every argument the same way in runTool, before Zod.)
+ */
+export const cleanString = () => z.string().refine((v) => !hasInvalidText(v), INVALID_TEXT_MESSAGE);
 
 /** "today", "tomorrow" or a real calendar date YYYY-MM-DD (2026-02-30 is rejected here, not deep in a service). */
-export const DayRefSchema = z
-  .string()
+export const DayRefSchema = cleanString()
   .min(1)
   .refine((v) => v === "today" || v === "tomorrow" || isValidCalendarDate(v), "Use today, tomorrow or a real date (YYYY-MM-DD)");
 
 export const CreateTaskSchema = z
   .object({
-    title: z
-      .string()
+    title: cleanString()
       .trim()
       .min(1, "Title is required")
       .max(200, "Title must be 200 characters or less"),
-    note: z
-      .string()
+    note: cleanString()
       .max(1000, "Note must be 1000 characters or less")
       .nullable()
       .optional(),
     dueOn: DayRefSchema.optional(),
-    listId: z.string().uuid().optional(),
+    listId: cleanString().uuid().optional(),
   })
   .refine(
     (data) => (data.dueOn !== undefined) !== (data.listId !== undefined),
@@ -31,7 +36,7 @@ export type CreateTaskInput = z.infer<typeof CreateTaskSchema>;
 
 export const MoveToSchema = z.union([
   DayRefSchema,
-  z.object({ listId: z.string().uuid() }),
+  z.object({ listId: cleanString().uuid() }),
 ]);
 
 export type MoveToInput = z.infer<typeof MoveToSchema>;
@@ -41,8 +46,8 @@ export const UpdateTaskSchema = z.union([
   z.object({ moveTo: MoveToSchema }),
   z.object({ reorder: z.enum(["up", "down"]) }),
   z.object({
-    title: z.string().trim().min(1).max(200).optional(),
-    note: z.string().max(1000).nullable().optional(),
+    title: cleanString().trim().min(1).max(200).optional(),
+    note: cleanString().max(1000).nullable().optional(),
   }),
 ]);
 
@@ -56,8 +61,7 @@ export const MoveUnfinishedSchema = z.object({
 export type MoveUnfinishedInput = z.infer<typeof MoveUnfinishedSchema>;
 
 export const CreateListSchema = z.object({
-  name: z
-    .string()
+  name: cleanString()
     .trim()
     .min(1, "Name is required")
     .max(40, "Name must be 40 characters or less"),
@@ -67,7 +71,7 @@ export type CreateListInput = z.infer<typeof CreateListSchema>;
 
 export const UpdateListSchema = z.union([
   z.object({
-    name: z.string().trim().min(1).max(40),
+    name: cleanString().trim().min(1).max(40),
   }),
   z.object({
     reorder: z.enum(["up", "down"]),
@@ -100,28 +104,26 @@ export interface TaskListDto {
 }
 
 export const CreateNoteSchema = z.object({
-  title: z
-    .string()
+  title: cleanString()
     .trim()
     .min(1, "Title is required")
     .max(120, "Title must be 120 characters or less"),
-  doc: z.record(z.string(), z.unknown()).nullable().optional(),
-  bodyMd: z
-    .string()
+  doc: z.record(cleanString(), z.unknown()).refine((d) => !containsInvalidText(d), INVALID_TEXT_MESSAGE).nullable().optional(),
+  bodyMd: cleanString()
     .max(200000, "Markdown body must be 200,000 characters or less")
     .optional()
     .default(""),
-  parentId: z.string().uuid().nullable().optional(),
+  parentId: cleanString().uuid().nullable().optional(),
 });
 
 export type CreateNoteInput = z.infer<typeof CreateNoteSchema>;
 
 export const UpdateNoteSchema = z.object({
-  baseUpdatedAt: z.string().min(1, "baseUpdatedAt is required"),
-  title: z.string().trim().min(1).max(120).optional(),
-  doc: z.record(z.string(), z.unknown()).nullable().optional(),
-  bodyMd: z.string().max(200000).optional(),
-  parentId: z.string().uuid().nullable().optional(),
+  baseUpdatedAt: cleanString().min(1, "baseUpdatedAt is required"),
+  title: cleanString().trim().min(1).max(120).optional(),
+  doc: z.record(cleanString(), z.unknown()).refine((d) => !containsInvalidText(d), INVALID_TEXT_MESSAGE).nullable().optional(),
+  bodyMd: cleanString().max(200000).optional(),
+  parentId: cleanString().uuid().nullable().optional(),
   pinned: z.boolean().optional(),
 });
 
@@ -150,38 +152,38 @@ export interface NoteDto extends NoteSummaryDto {
 // ============ Agent Page Tools Schemas (V3d, V8) ============
 
 export const AgentListNotesSchema = z.object({
-  query: z.string().min(1).max(100).optional(),
+  query: cleanString().min(1).max(100).optional(),
 });
 
 export const AgentGetNoteSchema = z.object({
-  note: z.string().min(1, "note is required"),
+  note: cleanString().min(1, "note is required"),
 });
 
 export const AgentCreateNoteSchema = z.object({
-  title: z.string().trim().min(1, "title is required").max(120),
-  markdown: z.string().max(200000).optional(),
-  parent: z.string().optional(),
+  title: cleanString().trim().min(1, "title is required").max(120),
+  markdown: cleanString().max(200000).optional(),
+  parent: cleanString().optional(),
 });
 
 export const AgentAppendToNoteSchema = z.object({
-  note: z.string().min(1, "note is required"),
-  markdown: z.string().min(1, "markdown is required").max(50000),
-  underHeading: z.string().optional(),
+  note: cleanString().min(1, "note is required"),
+  markdown: cleanString().min(1, "markdown is required").max(50000),
+  underHeading: cleanString().optional(),
 });
 
 export const AgentReplaceNoteSectionSchema = z.object({
-  note: z.string().min(1, "note is required"),
-  heading: z.string().min(1, "heading is required"),
-  markdown: z.string().max(200000),
-  expectedUpdatedAt: z.string().min(1, "expectedUpdatedAt is required"),
+  note: cleanString().min(1, "note is required"),
+  heading: cleanString().min(1, "heading is required"),
+  markdown: cleanString().max(200000),
+  expectedUpdatedAt: cleanString().min(1, "expectedUpdatedAt is required"),
 });
 
 export const AgentUpdateNoteSchema = z
   .object({
-    note: z.string().min(1, "note is required"),
-    title: z.string().trim().min(1).max(120).optional(),
-    markdown: z.string().max(200000).optional(),
-    expectedUpdatedAt: z.string().optional(),
+    note: cleanString().min(1, "note is required"),
+    title: cleanString().trim().min(1).max(120).optional(),
+    markdown: cleanString().max(200000).optional(),
+    expectedUpdatedAt: cleanString().optional(),
   })
   .refine((data) => data.title !== undefined || data.markdown !== undefined, {
     message: "At least one of title or markdown must be provided",
@@ -194,37 +196,31 @@ export const AgentUpdateNoteSchema = z
 // ============ Trackers ============
 
 export const CreateTrackerSchema = z.object({
-  name: z
-    .string()
+  name: cleanString()
     .trim()
     .min(1, "Name is required")
     .max(80, "Name must be 80 characters or less"),
-  description: z
-    .string()
+  description: cleanString()
     .max(300, "Description must be 300 characters or less")
     .nullable()
     .optional(),
   items: z
     .array(
       z.object({
-        title: z
-          .string()
+        title: cleanString()
           .trim()
           .min(1, "Title is required")
           .max(200, "Title must be 200 characters or less"),
-        groupName: z
-          .string()
+        groupName: cleanString()
           .max(80, "Group name must be 80 characters or less")
           .nullable()
           .optional(),
-        url: z
-          .string()
+        url: cleanString()
           .regex(/^https?:\/\//i, "URL must start with http:// or https://")
           .max(500, "URL must be 500 characters or less")
           .nullable()
           .optional(),
-        note: z
-          .string()
+        note: cleanString()
           .max(1000, "Note must be 1000 characters or less")
           .nullable()
           .optional(),
@@ -232,8 +228,7 @@ export const CreateTrackerSchema = z.object({
     )
     .max(300, "Maximum 300 items allowed")
     .optional(),
-  itemsText: z
-    .string()
+  itemsText: cleanString()
     .max(20000, "Items text must be 20,000 characters or less")
     .optional(),
 });
@@ -241,14 +236,12 @@ export const CreateTrackerSchema = z.object({
 export type CreateTrackerInput = z.infer<typeof CreateTrackerSchema>;
 
 export const UpdateTrackerSchema = z.object({
-  name: z
-    .string()
+  name: cleanString()
     .trim()
     .min(1, "Name is required")
     .max(80, "Name must be 80 characters or less")
     .optional(),
-  description: z
-    .string()
+  description: cleanString()
     .max(300, "Description must be 300 characters or less")
     .nullable()
     .optional(),
@@ -259,8 +252,7 @@ export type UpdateTrackerInput = z.infer<typeof UpdateTrackerSchema>;
 
 export const AddTrackerItemsSchema = z.union([
   z.object({
-    itemsText: z
-      .string()
+    itemsText: cleanString()
       .min(1, "Items text is required")
       .max(20000, "Items text must be 20,000 characters or less"),
   }),
@@ -268,24 +260,20 @@ export const AddTrackerItemsSchema = z.union([
     items: z
       .array(
         z.object({
-          title: z
-            .string()
+          title: cleanString()
             .trim()
             .min(1, "Title is required")
             .max(200, "Title must be 200 characters or less"),
-          groupName: z
-            .string()
+          groupName: cleanString()
             .max(80, "Group name must be 80 characters or less")
             .nullable()
             .optional(),
-          url: z
-            .string()
+          url: cleanString()
             .regex(/^https?:\/\//i, "URL must start with http:// or https://")
             .max(500, "URL must be 500 characters or less")
             .nullable()
             .optional(),
-          note: z
-            .string()
+          note: cleanString()
             .max(1000, "Note must be 1000 characters or less")
             .nullable()
             .optional(),
@@ -300,25 +288,21 @@ export type AddTrackerItemsInput = z.infer<typeof AddTrackerItemsSchema>;
 
 export const UpdateTrackerItemSchema = z.object({
   status: z.enum(["todo", "done", "skipped"]).optional(),
-  title: z
-    .string()
+  title: cleanString()
     .trim()
     .min(1, "Title is required")
     .max(200, "Title must be 200 characters or less")
     .optional(),
-  groupName: z
-    .string()
+  groupName: cleanString()
     .max(80, "Group name must be 80 characters or less")
     .nullable()
     .optional(),
-  url: z
-    .string()
+  url: cleanString()
     .regex(/^https?:\/\//i, "URL must start with http:// or https://")
     .max(500, "URL must be 500 characters or less")
     .nullable()
     .optional(),
-  note: z
-    .string()
+  note: cleanString()
     .max(1000, "Note must be 1000 characters or less")
     .nullable()
     .optional(),
@@ -389,14 +373,12 @@ export const CreateExpenseSchema = z.object({
     .min(1, "Amount must be at least ৳1")
     .max(10_000_000, "Amount must be ৳10,000,000 or less"),
   category: z.enum(SpendingCategories),
-  note: z
-    .string()
+  note: cleanString()
     .max(120, "Note must be 120 characters or less")
     .trim()
     .nullable()
     .optional(),
-  spentOn: z
-    .string()
+  spentOn: cleanString()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format (YYYY-MM-DD)")
     .refine(isValidCalendarDate, "Not a real calendar date")
     .optional(),
@@ -412,14 +394,12 @@ export const UpdateExpenseSchema = z.object({
     .max(10_000_000, "Amount must be ৳10,000,000 or less")
     .optional(),
   category: z.enum(SpendingCategories).optional(),
-  note: z
-    .string()
+  note: cleanString()
     .max(120, "Note must be 120 characters or less")
     .trim()
     .nullable()
     .optional(),
-  spentOn: z
-    .string()
+  spentOn: cleanString()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format (YYYY-MM-DD)")
     .refine(isValidCalendarDate, "Not a real calendar date")
     .optional(),
@@ -479,8 +459,7 @@ export const PaymentTodoRepeat = ["none", "monthly"] as const;
 export type PaymentTodoRepeatType = (typeof PaymentTodoRepeat)[number];
 
 export const CreatePaymentTodoSchema = z.object({
-  title: z
-    .string()
+  title: cleanString()
     .trim()
     .min(1, "Title is required")
     .max(80, "Title must be 80 characters or less"),
@@ -490,15 +469,13 @@ export const CreatePaymentTodoSchema = z.object({
     .min(1, "Amount must be at least ৳1")
     .max(10_000_000, "Amount must be ৳10,000,000 or less"),
   category: z.enum(SpendingCategories).default("giving"),
-  dueOn: z
-    .string()
+  dueOn: cleanString()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format (YYYY-MM-DD)")
     .refine(isValidCalendarDate, "Not a real calendar date")
     .nullable()
     .optional(),
   repeat: z.enum(PaymentTodoRepeat).default("none"),
-  note: z
-    .string()
+  note: cleanString()
     .max(200, "Note must be 200 characters or less")
     .trim()
     .nullable()
@@ -508,8 +485,7 @@ export const CreatePaymentTodoSchema = z.object({
 export type CreatePaymentTodoInput = z.input<typeof CreatePaymentTodoSchema>;
 
 export const UpdatePaymentTodoSchema = z.object({
-  title: z
-    .string()
+  title: cleanString()
     .trim()
     .min(1, "Title is required")
     .max(80, "Title must be 80 characters or less")
@@ -521,15 +497,13 @@ export const UpdatePaymentTodoSchema = z.object({
     .max(10_000_000, "Amount must be ৳10,000,000 or less")
     .optional(),
   category: z.enum(SpendingCategories).optional(),
-  dueOn: z
-    .string()
+  dueOn: cleanString()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format (YYYY-MM-DD)")
     .refine(isValidCalendarDate, "Not a real calendar date")
     .nullable()
     .optional(),
   repeat: z.enum(PaymentTodoRepeat).optional(),
-  note: z
-    .string()
+  note: cleanString()
     .max(200, "Note must be 200 characters or less")
     .trim()
     .nullable()
@@ -566,8 +540,7 @@ export const IouKinds = ["lent", "paid", "borrowed", "received"] as const;
 export type IouKindSchemaType = (typeof IouKinds)[number];
 
 export const CreateEntrySchema = z.object({
-  personName: z
-    .string()
+  personName: cleanString()
     .trim()
     .min(1, "Person name is required")
     .max(60, "Person name must be 60 characters or less"),
@@ -577,14 +550,12 @@ export const CreateEntrySchema = z.object({
     .int("Amount must be a whole number")
     .min(1, "Amount must be at least ৳1")
     .max(10_000_000, "Amount must be ৳10,000,000 or less"),
-  note: z
-    .string()
+  note: cleanString()
     .max(200, "Note must be 200 characters or less")
     .trim()
     .nullable()
     .optional(),
-  occurredOn: z
-    .string()
+  occurredOn: cleanString()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format (YYYY-MM-DD)")
     .refine(isValidCalendarDate, "Not a real calendar date")
     .optional(),
@@ -600,14 +571,12 @@ export const UpdateEntrySchema = z.object({
     .min(1, "Amount must be at least ৳1")
     .max(10_000_000, "Amount must be ৳10,000,000 or less")
     .optional(),
-  note: z
-    .string()
+  note: cleanString()
     .max(200, "Note must be 200 characters or less")
     .trim()
     .nullable()
     .optional(),
-  occurredOn: z
-    .string()
+  occurredOn: cleanString()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format (YYYY-MM-DD)")
     .refine(isValidCalendarDate, "Not a real calendar date")
     .optional(),
@@ -616,17 +585,16 @@ export const UpdateEntrySchema = z.object({
 export type UpdateEntryInput = z.infer<typeof UpdateEntrySchema>;
 
 export const ImportIousSchema = z.object({
-  text: z.string().max(20_000, "Text must be 20,000 characters or less"),
+  text: cleanString().max(20_000, "Text must be 20,000 characters or less"),
   commit: z.boolean(),
-  directions: z.record(z.string(), z.enum(["owes_me", "i_owe"])).optional(),
+  directions: z.record(cleanString(), z.enum(["owes_me", "i_owe"])).optional(),
   include: z.array(z.number().int()).optional(),
 });
 
 export type ImportIousInput = z.infer<typeof ImportIousSchema>;
 
 export const UpdatePersonSchema = z.object({
-  name: z
-    .string()
+  name: cleanString()
     .trim()
     .min(1, "Person name is required")
     .max(60, "Person name must be 60 characters or less"),
@@ -698,20 +666,17 @@ export type RenewalStatusType = (typeof RenewalStatuses)[number];
 
 export const CreateRenewalSchema = z
   .object({
-    name: z
-      .string()
+    name: cleanString()
       .trim()
       .min(1, "Name is required")
       .max(80, "Name must be 80 characters or less"),
     category: z.enum(RenewalCategories),
-    project: z
-      .string()
+    project: cleanString()
       .trim()
       .max(60, "Project must be 60 characters or less")
       .nullable()
       .optional(),
-    manageUrl: z
-      .string()
+    manageUrl: cleanString()
       .trim()
       .max(500, "URL must be 500 characters or less")
       .regex(/^https?:\/\//, "URL must start with http:// or https://")
@@ -726,8 +691,7 @@ export const CreateRenewalSchema = z
       .optional(),
     currency: z.enum(RenewalCurrencies).default("BDT"),
     cycle: z.enum(RenewalCycles),
-    renewsOn: z
-      .string()
+    renewsOn: cleanString()
       .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format (YYYY-MM-DD)")
     .refine(isValidCalendarDate, "Not a real calendar date")
       .nullable()
@@ -735,8 +699,7 @@ export const CreateRenewalSchema = z
       .or(z.literal("")),
     autoRenew: z.boolean().default(false).optional(),
     remindDaysBefore: z.number().int().min(0).max(60).default(7).optional(),
-    notes: z
-      .string()
+    notes: cleanString()
       .trim()
       .max(500, "Notes must be 500 characters or less")
       .nullable()
@@ -758,11 +721,10 @@ export const CreateRenewalSchema = z
 export type CreateRenewalInput = z.infer<typeof CreateRenewalSchema>;
 
 export const UpdateRenewalSchema = z.object({
-  name: z.string().trim().min(1).max(80).optional(),
+  name: cleanString().trim().min(1).max(80).optional(),
   category: z.enum(RenewalCategories).optional(),
-  project: z.string().trim().max(60).nullable().optional(),
-  manageUrl: z
-    .string()
+  project: cleanString().trim().max(60).nullable().optional(),
+  manageUrl: cleanString()
     .trim()
     .max(500)
     .regex(/^https?:\/\//)
@@ -777,8 +739,7 @@ export const UpdateRenewalSchema = z.object({
     .optional(),
   currency: z.enum(RenewalCurrencies).optional(),
   cycle: z.enum(RenewalCycles).optional(),
-  renewsOn: z
-    .string()
+  renewsOn: cleanString()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .refine(isValidCalendarDate, "Not a real calendar date")
     .nullable()
@@ -787,7 +748,7 @@ export const UpdateRenewalSchema = z.object({
   autoRenew: z.boolean().optional(),
   remindDaysBefore: z.number().int().min(0).max(60).optional(),
   status: z.enum(RenewalStatuses).optional(),
-  notes: z.string().trim().max(500).nullable().optional(),
+  notes: cleanString().trim().max(500).nullable().optional(),
 });
 
 export type UpdateRenewalInput = z.infer<typeof UpdateRenewalSchema>;
@@ -837,13 +798,11 @@ export const LinkIcons = [
 export type LinkIconType = (typeof LinkIcons)[number];
 
 export const CreateLinkSchema = z.object({
-  title: z
-    .string()
+  title: cleanString()
     .trim()
     .min(1, "Title is required")
     .max(40, "Title must be 40 characters or less"),
-  url: z
-    .string()
+  url: cleanString()
     .trim()
     .url("Invalid URL")
     .max(500, "URL must be 500 characters or less")
@@ -854,8 +813,8 @@ export const CreateLinkSchema = z.object({
 export type CreateLinkInput = z.input<typeof CreateLinkSchema>;
 
 export const UpdateLinkSchema = z.object({
-  title: z.string().trim().min(1).max(40).optional(),
-  url: z.string().trim().url().max(500).regex(/^https?:\/\//).optional(),
+  title: cleanString().trim().min(1).max(40).optional(),
+  url: cleanString().trim().url().max(500).regex(/^https?:\/\//).optional(),
   icon: z.enum(LinkIcons).optional(),
 });
 
@@ -922,8 +881,7 @@ export const UpdateKeyScopesSchema = z.object({
 export type UpdateKeyScopesInput = z.infer<typeof UpdateKeyScopesSchema>;
 
 export const CreateKeySchema = z.object({
-  name: z
-    .string()
+  name: cleanString()
     .trim()
     .min(1, "Name is required")
     .max(40, "Name must be 40 characters or less"),

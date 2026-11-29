@@ -1,5 +1,7 @@
 import { Ctx, assertScope } from "@/lib/ctx";
-import { escapeLike, exactNameMatches } from "@/lib/domain/like";
+import { exactNameMatches } from "@/lib/domain/like";
+import { reorderUpdates } from "@/lib/domain/board";
+import { isUniqueViolation } from "@/lib/db-errors";
 import { Database } from "@/types/database";
 import { CreateListInput, TaskDto, TaskListDto, UpdateListInput } from "@/lib/schemas";
 import { ConflictError, NotFoundError } from "@/lib/errors";
@@ -30,7 +32,9 @@ export async function getLists(ctx: Ctx): Promise<{ lists: TaskListDto[] }> {
     .from("task_lists")
     .select("*")
     .eq("user_id", ctx.userId)
-    .order("position", { ascending: true });
+    .order("position", { ascending: true })
+    .order("created_at", { ascending: true })
+    .order("id", { ascending: true });
 
   if (listsErr) throw listsErr;
   if (!listsData || listsData.length === 0) {
@@ -43,7 +47,10 @@ export async function getLists(ctx: Ctx): Promise<{ lists: TaskListDto[] }> {
     .from("tasks")
     .select("*")
     .eq("user_id", ctx.userId)
-    .in("list_id", listIds);
+    .in("list_id", listIds)
+    .order("position", { ascending: true })
+    .order("created_at", { ascending: true })
+    .order("id", { ascending: true });
 
   if (tasksErr) throw tasksErr;
 
@@ -105,13 +112,12 @@ export async function createList(
     throw new ConflictError("LIST_LIMIT_REACHED", "You have reached the maximum of 8 lists.");
   }
 
-  // 2. Duplicate name check (case-insensitive)
+  // 2. Duplicate name check (case-insensitive). At most 8 lists, so all names are read and
+  //    compared here: the name never travels in a GET filter (fuzz finding F2).
   const { data: dupRows, error: dupErr } = await ctx.db
     .from("task_lists")
     .select("id, name")
-    .eq("user_id", ctx.userId)
-    .ilike("name", escapeLike(input.name))
-    .limit(20);
+    .eq("user_id", ctx.userId);
 
   if (dupErr) throw dupErr;
   if (exactNameMatches(dupRows, "name", input.name).length > 0) {
@@ -140,7 +146,13 @@ export async function createList(
     .select()
     .single();
 
-  if (insertErr) throw insertErr;
+  if (insertErr) {
+    // Two creates with the same name at once: the unique index stops the second.
+    if (isUniqueViolation(insertErr, "task_lists_user_name_unique")) {
+      throw new ConflictError("LIST_NAME_EXISTS", "You already have a list with that name.");
+    }
+    throw insertErr;
+  }
 
   return {
     id: inserted.id,
@@ -178,9 +190,7 @@ export async function updateList(
       .from("task_lists")
       .select("id, name")
       .eq("user_id", ctx.userId)
-      .neq("id", id)
-      .ilike("name", escapeLike(trimmed))
-      .limit(20);
+      .neq("id", id);
 
     if (dupErr) throw dupErr;
     if (exactNameMatches(dupRows, "name", trimmed).length > 0) {
@@ -195,7 +205,12 @@ export async function updateList(
       .select()
       .single();
 
-    if (error) throw error;
+    if (error) {
+      if (isUniqueViolation(error, "task_lists_user_name_unique")) {
+        throw new ConflictError("LIST_NAME_EXISTS", "You already have a list with that name.");
+      }
+      throw error;
+    }
     return getListDetails(ctx, updated);
   }
 
@@ -204,35 +219,28 @@ export async function updateList(
       .from("task_lists")
       .select("*")
       .eq("user_id", ctx.userId)
-      .order("position", { ascending: true });
+      .order("position", { ascending: true })
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true });
 
     if (!allLists || allLists.length <= 1) {
       return getListDetails(ctx, current);
     }
 
-    const currentIndex = allLists.findIndex((l) => l.id === id);
-    if (currentIndex === -1) return getListDetails(ctx, current);
-
-    const targetIndex =
-      input.reorder === "up" ? currentIndex - 1 : currentIndex + 1;
-
-    if (targetIndex < 0 || targetIndex >= allLists.length) {
+    // Swap with the neighbour; equal positions renumber all lists (reorderUpdates). [] = edge.
+    const writes = reorderUpdates(allLists, id, input.reorder);
+    if (writes.length === 0) {
       return getListDetails(ctx, current);
     }
 
-    const swapTarget = allLists[targetIndex];
-
-    await ctx.db
-      .from("task_lists")
-      .update({ position: swapTarget.position })
-      .eq("id", current.id)
-      .eq("user_id", ctx.userId);
-
-    await ctx.db
-      .from("task_lists")
-      .update({ position: current.position })
-      .eq("id", swapTarget.id)
-      .eq("user_id", ctx.userId);
+    for (const w of writes) {
+      const { error: posErr } = await ctx.db
+        .from("task_lists")
+        .update({ position: w.position })
+        .eq("id", w.id)
+        .eq("user_id", ctx.userId);
+      if (posErr) throw posErr;
+    }
 
     const { data: updated } = await ctx.db
       .from("task_lists")
@@ -252,7 +260,10 @@ async function getListDetails(ctx: Ctx, listRow: ListRow): Promise<TaskListDto> 
     .from("tasks")
     .select("*")
     .eq("user_id", ctx.userId)
-    .eq("list_id", listRow.id);
+    .eq("list_id", listRow.id)
+    .order("position", { ascending: true })
+    .order("created_at", { ascending: true })
+    .order("id", { ascending: true });
 
   const open: TaskDto[] = [];
   const done: TaskDto[] = [];
