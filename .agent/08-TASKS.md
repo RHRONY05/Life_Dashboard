@@ -241,7 +241,7 @@ Tools in `src/lib/agent/tools.ts` are touched by V11–V14, so those run one at 
   - Domain: replace `life.rhrony05.me` with `dashboard.rhrony05.me` in code fallbacks and docs; set Vercel `APP_URL` = `https://dashboard.rhrony05.me` (Vercel MCP via agy).
   - PROGRESS.md: remove the duplicated Lighthouse table and V3a log entry.
 
-- [ ] **V16 Testing toolbox** 🎓 — build: Sonnet 5.5 (tests), Hydrogen (CI) · review: Opus 5.5
+- [x] **V16 Testing toolbox** 🎓 (2026-11-29: all built — CI, property, boundary, cross-browser, mutation, ZAP, fuzz, concurrency, k6 load, agent eval 26/26) — build: Sonnet 5.5 (tests), Hydrogen (CI) · review: Opus 5.5
   - 🎓 **CI** (continuous integration): GitHub Actions on every push: typecheck, lint, unit, build (int/e2e need Supabase secrets: run them only if repo secrets exist).
   - 🎓 **Fuzz testing**: throw random/garbage arguments at every MCP tool; pass = never `server_error`, never a crash.
   - 🎓 **Property-based testing** (`fast-check`, dev dep): money balances (balance = Σ signed entries; settle → 0), Saturday→Friday weeks, renewal cycle advance, IOU import parser never throws.
@@ -262,7 +262,7 @@ Tools in `src/lib/agent/tools.ts` are touched by V11–V14, so those run one at 
   - Remove dead code in `parseIouText` found by Stryker (money.ts unreachable `- ` branch and duplicate `no_amount` guard), keeping behaviour identical.
   - Replace the e2e `waitForHydration` check on React's internal `__reactProps` key with a stable app signal (e.g. `data-hydrated` on the shell after mount). WebKit still fails the 2 Today tests in the full run (2026-11-28) even with the helper: find the remaining race.
 
-- [ ] **V16d Bugs found by fuzz + concurrency tests** — build: Opus 5.5 · review: Sonnet 5.5
+- [x] **V16d Bugs found by fuzz + concurrency tests** (2026-11-29: fuzz 0 server_error, concurrency 6/6) — build: Opus 5.5 · review: Sonnet 5.5
   - Notes lost update: owner + agent saving with the same expectedUpdatedAt both win → conditional UPDATE … WHERE updated_at = read value; 0 rows → stale.
   - mark_payment_paid twice in parallel → paid twice, 2 expenses → claim with UPDATE … WHERE paid_on IS NULL first.
   - Unique-violation races (person create, create_tracker, schedule_item) surface as server_error → map 23505 to conflict (or retry find-or-create).
@@ -272,7 +272,7 @@ Tools in `src/lib/agent/tools.ts` are touched by V11–V14, so those run one at 
   - set_item_status to the current status → empty UPDATE + .single() → return the item unchanged.
   - Done = the it.fails concurrency cases pass for real and the fuzz KNOWN list is empty.
 
-- [ ] **V17 Final** — lead
+- [x] **V17 Final** — lead (2026-11-29: unit 400, int 51, e2e 117 incl. fuzz; deployed; report docs/milestones/M6.md)
   - `npm run test:all` + new suites green; production deploy; prod MCP check with a temporary e2e-user key (then revoke); Lighthouse on prod; PROGRESS.md + milestone report `docs/milestones/M6.md`; message to Rony: what changed, how to give Muse delete, how to explain each test type.
 
 ## Changes outside tasks

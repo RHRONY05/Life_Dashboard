@@ -19,18 +19,18 @@
 ## Now
 | | |
 |---|---|
-| **Phase** | M6 Assistant-ready (V11–V17), orchestrated by Claude Code |
-| **Next task** | V16d (bug fixes from fuzz/concurrency, Opus) and agent eval (Sonnet) in progress, then V17 |
+| **Phase** | M6 Assistant-ready complete (V11–V17) |
+| **Next task** | — (follow-ups in docs/milestones/M6.md §5) |
 | **Blocked on** | — |
 | **Production URL** | https://dashboard.rhrony05.me (fallback https://life-rony.vercel.app) |
-| **Last updated** | 2026-11-29 by Claude Code (lead): V14 + V16a–c + ZAP headers merged and deployed |
+| **Last updated** | 2026-11-29 by Claude Code (lead): M6 complete and deployed |
 
 ## Human steps
 Things only the human can do. Agents add to this list; the human ticks them.
 - [x] Pick a design direction: **Swiss Ink** (2026-11-02).
 - [x] Before Goal 1: run /project-config in the builder (2026-11-02 Antigravity).
 - [x] Gmail app password: provided in `.env.local`, verified 16 characters (2026-11-02 Antigravity).
-- [ ] After V9: in production Settings → Agents, create keys for **Muse** and **Claude Code** and paste the configs from `docs/agents.md`. Give Muse the NeetCode routine text from `docs/agents.md`.
+- [ ] After V9 (still open, now with M6): in production Settings → Agents, create keys for **Muse** (every read + write; delete only if you want it, via Edit permissions) and **Claude Code** and paste the configs from `docs/agents.md`. Give Muse the NeetCode routine text from `docs/agents.md`.
 - [ ] After V6: add your renewals (Azure for Students credit end date, Antigravity Pro student offer end, GitHub Student Pack renewal, domain rhrony05.me renewal, any paid subscriptions), or ask an agent to add them.
 - [ ] After V5a: anything from your notes app not yet in Money → **IOUs → ⋯ → Import IOUs from notes** (paste the note as it is).
 - [ ] After V5b: add your promised payments (donations, giveaways, money for home) in **Money → To pay**.
@@ -292,3 +292,9 @@ Open: V14 builder stopped mid-work (usage limit); its worktree m6/v14-delete has
 Did: V14 opt-in delete per key (Opus backend, Neon UI, Sonnet review/tests/fixes). Mutation testing (Neon). ZAP baseline + security headers (Hydrogen). V16c (Sonnet, Opus review): hydration-safe input, data-hydrated signal, clean e2e board, renewal year from today, e2e safety guards. V16b fuzz/concurrency/load (Sonnet) found real bugs → V16d.
 Tests: unit ✅ 387 int ✅ 45 e2e ✅ 116 (0 failed, incl. Firefox + WebKit)
 Deploy: push main → Vercel.
+
+### 2026-11-29 — Claude Code (lead) — V16b/d, agent eval, V17 (M6 complete)
+Did: V16b fuzz/concurrency/load (Sonnet) → V16d fixes (Opus, Sonnet review + hardening). Agent eval (Sonnet): Claude Code as assistant, 13 scenarios × 2 = 26/26 correct. Final merge of all M6 branches.
+Tests: typecheck ✅ lint ✅ unit ✅ 400 int ✅ 51 e2e ✅ 117 (Chromium, mobile, Firefox, WebKit, fuzz 1,858 calls 0 server_error)
+Deploy: push main → Vercel; prod MCP + headers check.
+Milestone: M6 Assistant-ready complete (docs/milestones/M6.md)
