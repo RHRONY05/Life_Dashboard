@@ -143,17 +143,112 @@ test.describe("Spending E2E", () => {
     await expect(page.locator(".spend").first()).toBeVisible();
   });
 
-  test("mobile: adds and views spend", async ({ page, isMobile }) => {
+  test("desktop: scopes spending list to selected month and keeps todayCount current", async ({
+    page,
+    request,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "Desktop test");
+
+    const MONTH_FULL = [
+      "January", "February", "March", "April", "May", "June",
+      "July", "August", "September", "October", "November", "December",
+    ];
+    const dhakaToday = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Dhaka",
+    }).format(new Date());
+    const [y, m] = dhakaToday.split("-").map(Number);
+    const prevY = m === 1 ? y - 1 : y;
+    const prevM = m === 1 ? 12 : m - 1;
+    const prevMonth = `${prevY}-${String(prevM).padStart(2, "0")}`;
+    const prevDay = `${prevMonth}-15`;
+    const curMonthName = MONTH_FULL[m - 1];
+    const prevMonthBtnLabel =
+      prevY === y ? MONTH_FULL[prevM - 1] : `${MONTH_FULL[prevM - 1]} ${prevY}`;
+
+    // Seed a past-month expense
+    const seedRes = await request.post("/api/spending", {
+      data: {
+        amount: 450,
+        category: "food",
+        note: "Last month biryani",
+        spentOn: prevDay,
+      },
+    });
+    expect(seedRes.ok()).toBe(true);
+
+    await page.goto("/money");
+    await waitForHydration(page);
+    await page.waitForLoadState("networkidle");
+
+    // Current month must NOT show previous month's day rows
+    await expect(page.getByText("Last month biryani")).not.toBeVisible();
+    await expect(page.locator(".day-head")).toHaveCount(0);
+    await expect(page.getByText(`No spending in ${curMonthName} yet`)).toBeVisible();
+
+    // Switch to previous month via empty-state button
+    await page.getByRole("button", { name: `View ${prevMonthBtnLabel}` }).click();
+    await expect(page.locator(".day-head")).toHaveCount(1);
+    await page.locator(".day-head button[aria-expanded]").first().click();
+    await expect(page.getByText("Last month biryani")).toBeVisible();
+    await expect(page.locator(".spend").first()).toContainText("৳450");
+
+    // Switch back to current month via Next month button
+    await page.getByRole("button", { name: "Next month" }).click();
+    await expect(page.getByText(`No spending in ${curMonthName} yet`)).toBeVisible();
+
+    // Log a spend today, then switch to previous month and verify todayCount stays 1 spend
+    const amountInput = page.locator(".quick input[type='number']");
+    await amountInput.fill("200");
+    await amountInput.press("Enter");
+    await expect(page.locator(".tiles")).toContainText("1 spend");
+
+    await page.getByRole("button", { name: "Previous month" }).click();
+    await expect(page.locator(".day-head b.num")).toContainText("৳450");
+    await expect(page.locator(".tiles")).toContainText("1 spend");
+  });
+
+  test("mobile: clean layout, tab switching, zero horizontal overflow, and quick spend", async ({
+    page,
+    isMobile,
+  }) => {
     test.skip(!isMobile, "Mobile test");
 
     await page.goto("/money");
     await waitForHydration(page);
     await page.waitForLoadState("networkidle");
 
+    // Mobile tab switcher is visible
+    await expect(page.getByRole("tab", { name: "Spending" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "IOUs" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "To pay" })).toBeVisible();
+
+    // No horizontal overflow on Spending
+    const spendingOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth
+    );
+    expect(spendingOverflow).toBe(false);
+
     const amountInput = page.locator(".quick input[type='number']");
     await amountInput.fill("80");
     await amountInput.press("Enter");
 
     await expect(page.locator(".day-head b.num")).toContainText("৳80");
+
+    // Switch to IOUs and verify mobile Add entry button & no overflow
+    await page.getByRole("tab", { name: "IOUs" }).click();
+    await expect(page.getByRole("button", { name: "Add entry" }).first()).toBeVisible();
+    const iousOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth
+    );
+    expect(iousOverflow).toBe(false);
+
+    // Switch to To pay and verify mobile Add payment button & no overflow
+    await page.getByRole("tab", { name: "To pay" }).click();
+    await expect(page.getByRole("button", { name: "Add payment" }).first()).toBeVisible();
+    const topayOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth
+    );
+    expect(topayOverflow).toBe(false);
   });
 });

@@ -132,10 +132,10 @@ Examples (today 2026-11-04): due 2026-11-02 → overdue ("2 days overdue"); due 
 |---|---|
 | `weekRange(today)` | Saturday → Friday containing `today` (Bangladesh week; Friday is the weekend day). |
 | `monthRange(today)` | First → last day of `today`'s calendar month. |
-| `summarise(expenses, today, budget)` | `today` = Σ where `spentOn = today`; `week` = Σ in `weekRange`; `month` = Σ in `monthRange`; `budgetLeft = budget − month` (may be negative); `budgetPct = round(month / budget × 100)`; `byCategory` = this month's sums per category, biggest first, `pct = round(amount / month × 100)`, categories with 0 omitted. |
+| `summarise(expenses, today, budget)` | `today` = Σ where `spentOn = today`; `todayCount` = count where `spentOn = today`; `week` = Σ in `weekRange`; `month` = Σ in `monthRange`; `budgetLeft = budget − month` (may be negative); `budgetPct = round(month / budget × 100)`; `byCategory` = this month's sums per category, biggest first, `pct = round(amount / month × 100)`, categories with 0 omitted. |
 | `budgetState(pct)` | `null` → none; `< 80` → `ok` (accent bar); `80–100` → `warn`; `> 100` → `over` (danger, text "৳X over budget"). |
 | `CATEGORIES` | `food` (icon `utensils`), `transport` (`bus`), `study` (`book-open`), `bills` (`receipt`), `health` (`heart-pulse`), `shopping` (`shopping-bag`), `fun` (`gamepad-2`), `giving` (`hand-heart`), `other` (`circle-dot`). Labels: Food, Transport, Study, Bills, Health, Shopping, Fun, Giving, Other. |
-| `summarise(…, month)` | With a `month` (YYYY-MM), `month`/`budget*`/`byCategory` use that month's range; `today`/`week` don't change. |
+| `summarise(…, month)` | With a `month` (YYYY-MM), `month`/`budget*`/`byCategory` use that month's range; `today`/`todayCount`/`week` don't change. |
 
 Worked example (today Mon 2026-11-02, budget ৳8,000):
 | spentOn | category | amount |

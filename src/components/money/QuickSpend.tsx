@@ -70,6 +70,10 @@ export const QuickSpend = forwardRef<QuickSpendRef, QuickSpendProps>(
       if (savedCat && CATEGORIES.includes(savedCat)) {
         setCategory(savedCat);
       }
+
+      if (typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches) {
+        amountInputRef.current?.focus();
+      }
     }, []);
 
     const handleSelectCategory = (cat: SpendingCategory) => {
@@ -129,15 +133,16 @@ export const QuickSpend = forwardRef<QuickSpendRef, QuickSpendProps>(
 
     return (
       <form onSubmit={handleSubmit} className="quick">
-        <div className="quick-row flex-wrap md:flex-nowrap gap-2">
+        <div className="quick-row grid grid-cols-[118px_minmax(0,1fr)] gap-2 md:flex md:flex-nowrap md:items-center">
           {/* Amount input */}
-          <div className="input focus amount-in flex items-center h-11 px-3 w-[130px] flex-none">
+          <div className="input focus amount-in flex items-center h-11 px-3 w-full md:w-[130px] md:flex-none">
             <span className="pre taka font-semibold text-[var(--ink-2)] mr-1">
               ৳
             </span>
             <input
               ref={amountInputRef}
               type="number"
+              inputMode="numeric"
               min="1"
               max="10000000"
               step="1"
@@ -149,53 +154,54 @@ export const QuickSpend = forwardRef<QuickSpendRef, QuickSpendProps>(
               placeholder="120"
               className="num w-full bg-transparent border-0 outline-none font-mono text-[var(--text-md)] font-bold placeholder:text-[var(--ink-4)] placeholder:font-normal"
               disabled={disabled || saving}
-              autoFocus
             />
           </div>
 
           {/* Note input */}
-          <div className="input flex-1 min-w-[160px] h-11 px-3 flex items-center">
+          <div className="input flex items-center h-11 px-3 w-full min-w-0 md:flex-1 md:min-w-[160px]">
             <input
               type="text"
               maxLength={120}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="Note (optional): lunch, rickshaw, book…"
+              placeholder="Note: lunch, rickshaw…"
               className="w-full bg-transparent border-0 outline-none text-[var(--text-sm)] placeholder:text-[var(--ink-3)]"
               disabled={disabled || saving}
             />
           </div>
 
-          {/* Date picker */}
-          <div
-            onClick={() => dateInputRef.current?.showPicker?.()}
-            className="input relative flex items-center gap-1.5 h-11 px-3 w-[148px] flex-none text-[var(--text-sm)] cursor-pointer overflow-hidden"
-          >
-            <Calendar className="w-4 h-4 text-[var(--ink-3)] flex-none pointer-events-none" />
-            <input
-              ref={dateInputRef}
-              type="date"
-              value={spentOn}
-              max={todayIn(new Date(), "Asia/Dhaka")}
-              onChange={(e) => setSpentOn(e.target.value)}
-              className="bg-transparent border-0 outline-none text-[var(--text-xs)] font-mono w-full cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer"
-              disabled={disabled || saving}
-              aria-label="Date of expense"
-            />
-          </div>
+          {/* Date picker & Add button */}
+          <div className="col-span-2 flex items-center gap-2 md:contents">
+            <div
+              onClick={() => dateInputRef.current?.showPicker?.()}
+              className="input relative flex items-center gap-1.5 h-11 px-3 flex-1 min-w-0 md:w-[148px] md:flex-none text-[var(--text-sm)] cursor-pointer overflow-hidden"
+            >
+              <Calendar className="w-4 h-4 text-[var(--ink-3)] flex-none pointer-events-none" />
+              <input
+                ref={dateInputRef}
+                type="date"
+                value={spentOn}
+                max={todayIn(new Date(), "Asia/Dhaka")}
+                onChange={(e) => setSpentOn(e.target.value)}
+                className="bg-transparent border-0 outline-none text-[var(--text-xs)] font-mono w-full cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer"
+                disabled={disabled || saving}
+                aria-label="Date of expense"
+              />
+            </div>
 
-          {/* Add button */}
-          <button
-            type="submit"
-            className="btn btn-primary h-11 px-4 flex items-center gap-1.5 flex-none font-medium"
-            disabled={disabled || saving}
-          >
-            <Plus className="w-4 h-4" />
-            Add
-            <kbd className="hidden sm:inline-block ml-1 bg-transparent text-inherit border-current opacity-70 text-[10px] px-1 py-0.5 border rounded">
-              ↵
-            </kbd>
-          </button>
+            {/* Add button */}
+            <button
+              type="submit"
+              className="btn btn-primary h-11 px-5 md:px-4 flex items-center justify-center gap-1.5 flex-none font-medium"
+              disabled={disabled || saving}
+            >
+              <Plus className="w-4 h-4" />
+              Add
+              <kbd className="hidden sm:inline-block ml-1 bg-transparent text-inherit border-current opacity-70 text-[10px] px-1 py-0.5 border rounded">
+                ↵
+              </kbd>
+            </button>
+          </div>
         </div>
 
         {error && (

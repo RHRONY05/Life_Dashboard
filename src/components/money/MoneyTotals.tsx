@@ -44,7 +44,7 @@ export function MoneyTotals({ totals, people }: MoneyTotalsProps) {
         </div>
       </div>
 
-      <div className="tile">
+      <div className="tile tile-wide">
         <div className="tile-k">
           <Scale className="w-3.5 h-3.5" />
           Net

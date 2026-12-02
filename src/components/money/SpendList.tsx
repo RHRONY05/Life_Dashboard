@@ -52,6 +52,13 @@ interface SpendListProps {
   expandedDays?: Set<string>;
   onToggleDay?: (day: string) => void;
   onToggleAllDays?: () => void;
+  hasAnyExpenses?: boolean;
+  viewedMonth?: string;
+  currentMonth?: string;
+  monthLabel?: string;
+  prevMonth?: string | null;
+  prevMonthLabel?: string | null;
+  onSelectMonth?: (month: string) => void;
 }
 
 const CATEGORY_ICONS: Record<
@@ -116,6 +123,13 @@ export function SpendList({
   expandedDays: propsExpandedDays,
   onToggleDay: propsOnToggleDay,
   onToggleAllDays: propsOnToggleAllDays,
+  hasAnyExpenses = false,
+  viewedMonth,
+  currentMonth,
+  monthLabel,
+  prevMonth,
+  prevMonthLabel,
+  onSelectMonth,
 }: SpendListProps) {
   const [selectedExpense, setSelectedExpense] = useState<ExpenseDto | null>(
     null
@@ -243,6 +257,37 @@ export function SpendList({
               No spending matches &quot;{searchQuery}&quot;.
             </p>
           </div>
+        ) : hasAnyExpenses && monthLabel ? (
+          <div className="py-10 px-4 text-center flex flex-col items-center">
+            <h3 className="text-[var(--text-md)] font-semibold text-[var(--ink)] mb-1">
+              {viewedMonth === currentMonth
+                ? `No spending in ${monthLabel.split(" ")[0]} yet`
+                : `No spending in ${monthLabel}`}
+            </h3>
+            <p className="text-[var(--text-sm)] text-[var(--ink-3)] max-w-sm mb-4">
+              {viewedMonth === currentMonth
+                ? `Type an amount above to log your first spend for ${monthLabel.split(" ")[0]}.`
+                : `Nothing was logged in ${monthLabel}.`}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
+              {prevMonth && onSelectMonth && (
+                <Button
+                  variant="secondary"
+                  onClick={() => onSelectMonth(prevMonth)}
+                >
+                  View {prevMonthLabel || prevMonth}
+                </Button>
+              )}
+              {viewedMonth && currentMonth && viewedMonth !== currentMonth && onSelectMonth && (
+                <Button
+                  variant="ghost"
+                  onClick={() => onSelectMonth(currentMonth)}
+                >
+                  Back to this month
+                </Button>
+              )}
+            </div>
+          </div>
         ) : (
           <div className="flex flex-col items-center justify-center py-12 px-4 text-center">
             <Illustration name="spend-empty" className="w-24 h-24 mb-4 text-[var(--ink-4)]" />
@@ -261,7 +306,7 @@ export function SpendList({
         /* Days & Expenses List */
         <div>
           {days.length > 1 && (
-            <div className="flex items-center justify-end px-4 py-1.5 bg-[var(--surface-2)]/60 text-[var(--text-xs)] border-t border-[var(--line)]">
+            <div className="flex items-center justify-end px-3 md:px-4 py-1.5 bg-[var(--surface-2)]/60 text-[var(--text-xs)] border-t border-[var(--line)]">
               <button
                 type="button"
                 onClick={toggleAllDays}
@@ -278,7 +323,7 @@ export function SpendList({
 
             return (
               <div key={dayGroup.day}>
-                <div className="day-head flex items-center justify-between px-4 py-2 border-t border-[var(--line)] bg-[var(--surface-2)] select-none">
+                <div className="day-head flex items-center justify-between min-h-[44px] px-3 md:px-4 py-2 border-t border-[var(--line)] bg-[var(--surface-2)] select-none">
                   <button
                     type="button"
                     onClick={() => toggleDay(dayGroup.day)}
@@ -334,7 +379,7 @@ export function SpendList({
                       return (
                         <div
                           key={expense.id}
-                          className="spend flex items-center gap-3 px-4 py-2.5 border-t border-[var(--line)] hover:bg-[var(--surface-2)] transition-colors group"
+                          className="spend flex items-center gap-3 px-3 md:px-4 py-2.5 border-t border-[var(--line)] hover:bg-[var(--surface-2)] transition-colors group"
                         >
                           <span className="cic flex-none">
                             <Icon className="w-4 h-4 text-[var(--ink-2)]" />

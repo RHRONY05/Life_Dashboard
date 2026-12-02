@@ -429,6 +429,7 @@ export interface ExpenseDto {
 
 export interface SpendingSummaryDto {
   today: number;
+  todayCount: number;
   week: number;
   month: number;
   weekRange: { from: string; to: string };

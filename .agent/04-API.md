@@ -111,7 +111,7 @@ Output: `{ task: Task }`.
 type Category = "food"|"transport"|"study"|"bills"|"health"|"shopping"|"fun"|"giving"|"other";
 type Expense = { id; amount: number; category: Category; note: string|null; spentOn: string; createdBy: string };
 type SpendingSummary = {
-  today: number; week: number; month: number;                 // 07 §3b ranges
+  today: number; todayCount: number; week: number; month: number;                 // 07 §3b ranges
   weekRange: { from: string; to: string }; monthLabel: string; // "November 2026"
   budget: number | null; budgetLeft: number | null; budgetPct: number | null;   // pct of month spent vs budget
   byCategory: { category: Category; amount: number; pct: number }[];            // this month, biggest first, zero rows omitted

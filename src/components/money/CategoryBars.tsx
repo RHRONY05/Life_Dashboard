@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import {
   Utensils,
   Bus,
@@ -11,9 +11,12 @@ import {
   Gamepad2,
   HandHeart,
   CircleDot,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { SpendingSummaryDto, SpendingCategory } from "@/lib/schemas";
 import { formatTaka } from "@/lib/domain/money";
+import clsx from "clsx";
 
 interface CategoryBarsProps {
   summary: SpendingSummaryDto;
@@ -48,13 +51,29 @@ const CATEGORY_LABELS: Record<SpendingCategory, string> = {
 
 export function CategoryBars({ summary }: CategoryBarsProps) {
   const monthName = summary.monthLabel.split(" ")[0];
+  const [mobileOpen, setMobileOpen] = useState(summary.byCategory.length > 0);
 
   return (
     <section className="card">
       <div className="card-head">
         <h3>Where it went · {monthName}</h3>
+        <span className="lg:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileOpen((prev) => !prev)}
+            className="iconbtn sm text-[var(--ink-3)] hover:text-[var(--ink)]"
+            aria-expanded={mobileOpen}
+            aria-label={mobileOpen ? "Collapse category breakdown" : "Expand category breakdown"}
+          >
+            {mobileOpen ? (
+              <ChevronUp className="w-4 h-4" />
+            ) : (
+              <ChevronDown className="w-4 h-4" />
+            )}
+          </button>
+        </span>
       </div>
-      <div className="card-body">
+      <div className={clsx("card-body", !mobileOpen && "hidden lg:block")}>
         {summary.byCategory.length === 0 ? (
           <p className="text-[var(--text-sm)] text-[var(--ink-3)] m-0 py-2">
             No expenses recorded this month yet.

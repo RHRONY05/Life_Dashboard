@@ -106,6 +106,7 @@ export interface CategorySummary {
 
 export interface SpendingSummary {
   today: number;
+  todayCount: number;
   week: number;
   month: number;
   weekRange: { from: string; to: string };
@@ -137,6 +138,7 @@ export function summariseSpending(
   const mRange = monthRange(targetIso);
 
   let todayTotal = 0;
+  let todayCount = 0;
   let weekTotal = 0;
   let monthTotal = 0;
   const categoryTotals: Partial<Record<Category, number>> = {};
@@ -144,6 +146,7 @@ export function summariseSpending(
   for (const exp of expenses) {
     if (exp.spentOn === todayIso) {
       todayTotal += exp.amount;
+      todayCount += 1;
     }
     if (exp.spentOn >= wRange.from && exp.spentOn <= wRange.to) {
       weekTotal += exp.amount;
@@ -170,6 +173,7 @@ export function summariseSpending(
 
   return {
     today: todayTotal,
+    todayCount,
     week: weekTotal,
     month: monthTotal,
     weekRange: wRange,

@@ -3,6 +3,7 @@
 import React from "react";
 import { Sun, CalendarRange, Calendar, ChevronLeft, ChevronRight } from "lucide-react";
 import { SpendingSummaryDto } from "@/lib/schemas";
+import { todayIn } from "@/lib/domain/dates";
 import { BudgetBar } from "./BudgetBar";
 
 interface SpendTilesProps {
@@ -38,10 +39,10 @@ export function SpendTiles({
     summary.weekRange.to
   )}`;
 
-  // Determine current viewed month (YYYY-MM)
-  const now = new Date();
-  const actualCurrentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  // Determine current viewed month (YYYY-MM) in APP_TIMEZONE
+  const actualCurrentMonth = todayIn(new Date(), "Asia/Dhaka").slice(0, 7);
   const viewedMonth = currentMonth || actualCurrentMonth;
+  const resolvedTodayCount = summary.todayCount ?? todayCount;
 
   const [y, m] = viewedMonth.split("-").map(Number);
   const prevYear = m === 1 ? y - 1 : y;
@@ -52,12 +53,11 @@ export function SpendTiles({
   const nextM = m === 12 ? 1 : m + 1;
   const nextStr = `${nextYear}-${String(nextM).padStart(2, "0")}`;
 
-  const canGoPrev = Boolean(!summary.firstMonth || prevStr >= summary.firstMonth);
+  const canGoPrev = Boolean(summary.firstMonth && prevStr >= summary.firstMonth);
   const canGoNext = nextStr <= actualCurrentMonth;
 
   return (
-    <>
-      <div className="tiles">
+    <div className="tiles">
       <div className="tile">
         <div className="tile-k">
           <Sun className="w-3.5 h-3.5" />
@@ -68,7 +68,7 @@ export function SpendTiles({
           {new Intl.NumberFormat("en-IN").format(Math.round(summary.today))}
         </div>
         <div className="tile-s">
-          {todayCount === 1 ? "1 spend" : `${todayCount} spends`}
+          {resolvedTodayCount === 1 ? "1 spend" : `${resolvedTodayCount} spends`}
         </div>
       </div>
 
@@ -84,7 +84,7 @@ export function SpendTiles({
         <div className="tile-s">{weekLabel}</div>
       </div>
 
-      <div className="tile">
+      <div className="tile tile-wide">
         <div className="tile-k flex items-center justify-between">
           <span className="flex items-center gap-1.5 min-w-0 truncate">
             <Calendar className="w-3.5 h-3.5 flex-none" />
@@ -113,28 +113,14 @@ export function SpendTiles({
           <span className="taka">৳</span>
           {new Intl.NumberFormat("en-IN").format(Math.round(summary.month))}
         </div>
-        <div className="hidden md:block">
-          <BudgetBar
-            budget={summary.budget}
-            budgetLeft={summary.budgetLeft}
-            budgetPct={summary.budgetPct}
-            monthSpent={summary.month}
-            onEditBudget={onEditBudget}
-          />
-        </div>
+        <BudgetBar
+          budget={summary.budget}
+          budgetLeft={summary.budgetLeft}
+          budgetPct={summary.budgetPct}
+          monthSpent={summary.month}
+          onEditBudget={onEditBudget}
+        />
       </div>
     </div>
-
-    {/* On mobile (< 768px): BudgetBar is rendered full-width below tiles */}
-    <div className="md:hidden mt-2 mb-3 bg-surface border border-frame rounded-md p-2.5 shadow-sm">
-      <BudgetBar
-        budget={summary.budget}
-        budgetLeft={summary.budgetLeft}
-        budgetPct={summary.budgetPct}
-        monthSpent={summary.month}
-        onEditBudget={onEditBudget}
-      />
-    </div>
-  </>
   );
 }

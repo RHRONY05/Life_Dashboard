@@ -23,7 +23,7 @@
 | **Next task** | — (follow-ups in docs/milestones/M6.md §5) |
 | **Blocked on** | — |
 | **Production URL** | https://dashboard.rhrony05.me (fallback https://life-rony.vercel.app) |
-| **Last updated** | 2026-11-29 by Claude Code (lead): M6 complete and deployed |
+| **Last updated** | 2026-12-02 by Antigravity: Money Spending month-scoping fix + mobile Money view overhaul |
 
 ## Human steps
 Things only the human can do. Agents add to this list; the human ticks them.
@@ -298,3 +298,8 @@ Did: V16b fuzz/concurrency/load (Sonnet) → V16d fixes (Opus, Sonnet review + h
 Tests: typecheck ✅ lint ✅ unit ✅ 400 int ✅ 51 e2e ✅ 117 (Chromium, mobile, Firefox, WebKit, fuzz 1,858 calls 0 server_error)
 Deploy: push main → Vercel; prod MCP + headers check.
 Milestone: M6 Assistant-ready complete (docs/milestones/M6.md)
+
+### 2026-12-02 — Antigravity — Money month-scoping fix & mobile overhaul
+Did: scoped `/money` SSR and client Spending list to `viewedMonth` (defaulting to current `Asia/Dhaka` month, reading `?month=` on SSR); added `todayCount` to `SpendingSummary` so Today's spend count stays accurate when browsing past months; fixed `canGoPrev` when `firstMonth` is null, avoided duplicate mount fetch in search effect, kept past-month summary synced on edits/deletes/budget updates, and added a fresh-month empty state with "View <Previous Month>"; overhauled mobile Money (`390×844`) with a top `Segmented` tab switcher + `⋯` menu + full-width Add buttons, 2+1 tiles with integrated `BudgetBar`, 2-row `QuickSpend` with `inputMode="numeric"` and desktop-only autofocus, horizontally scrollable category chips, and collapsible `CategoryBars`.
+Tests: typecheck ✅ lint ✅ unit ✅ 400 int ✅ 51 e2e ✅ (money + spending desktop/mobile, a11y 21/21, desktop visual 4/4, mobile visual snapshots updated & verified) build ✅
+Deploy: pushed `main` → Vercel production.

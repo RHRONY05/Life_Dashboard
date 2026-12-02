@@ -290,6 +290,7 @@ Fixes and changes Rony asks for in chat, outside a task above. One line each, ne
 - 2026-11-14 · PWA mobile install fix (exclude manifest.json, robots.txt, webmanifest from proxy middleware, add maskable icon and themeColor viewport) · no doc change: fixes static manifest serving for mobile installability
 - 2026-11-14 · Mobile view overhaul: fixed sticky footer TabBar (z-50, bottom-0), fixed Canvas Scratch card overflow & toolbar scroll, responsive Money spending tiles & single-column layout, responsive Renewals row cards, full-width Settings layout and select filter alignment · 06, 10-STATES
 - 2026-11-14 · Unified 12px mobile page side padding across all views (giving content maximum width) and full mobile responsiveness for Settings (section sub-nav pills, clean header layout, full-width endpoint box, URL truncation) · 06, 10-STATES
+- 2026-12-02 · Money Spending month-scoping fix (default SSR and client to current month, preserve `todayCount` across past months, fix `canGoPrev` when no expenses, fresh-month empty state with View previous month) + clean mobile Money layout (top tab bar & actions, 2+1 tiles with integrated BudgetBar, 2-row QuickSpend, horizontal category strip, collapsible CategoryBars) · `04`, `06`, `07 §3b`
 
 ## Questions for the human
 (Agents add questions here; the human answers inline.)

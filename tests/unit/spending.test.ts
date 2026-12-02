@@ -64,6 +64,7 @@ describe("Spending domain logic (07-LOGIC.md §3b)", () => {
     const summary = summariseSpending(expenses, today, budget);
 
     expect(summary.today).toBe(160);
+    expect(summary.todayCount).toBe(2);
     expect(summary.week).toBe(940);
     expect(summary.month).toBe(730);
     expect(summary.budgetLeft).toBe(7270);
@@ -87,6 +88,7 @@ describe("Spending domain logic (07-LOGIC.md §3b)", () => {
     const summary = summariseSpending(expenses, today, null);
 
     expect(summary.today).toBe(200);
+    expect(summary.todayCount).toBe(1);
     expect(summary.month).toBe(200);
     expect(summary.budget).toBeNull();
     expect(summary.budgetLeft).toBeNull();
@@ -106,6 +108,7 @@ describe("Spending domain logic (07-LOGIC.md §3b)", () => {
 
     // today and week reflect today's current week/day
     expect(summary.today).toBe(0);
+    expect(summary.todayCount).toBe(0);
     // month reflects October 2026
     expect(summary.month).toBe(2000);
     expect(summary.monthLabel).toBe("October 2026");
@@ -115,5 +118,15 @@ describe("Spending domain logic (07-LOGIC.md §3b)", () => {
       { category: "food", amount: 1200, pct: 60 },
       { category: "giving", amount: 800, pct: 40 },
     ]);
+
+    // When today has an expense while viewing a past month, todayCount stays current
+    const withTodayExpense: ExpenseLike[] = [
+      ...expenses,
+      { spentOn: "2026-11-04", category: "transport", amount: 60 },
+    ];
+    const pastWithToday = summariseSpending(withTodayExpense, today, 5000, "2026-10");
+    expect(pastWithToday.today).toBe(60);
+    expect(pastWithToday.todayCount).toBe(1);
+    expect(pastWithToday.month).toBe(2000);
   });
 });

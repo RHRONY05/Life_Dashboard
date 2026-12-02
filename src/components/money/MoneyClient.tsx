@@ -54,19 +54,42 @@ interface MoneyClientProps {
   initialSummary: SpendingSummaryDto;
   initialDays: SpendingDayGroupDto[];
   initialHasMoreSpending: boolean;
+  initialMonth?: string;
   initialMoneyOverview?: MoneyOverviewDto;
   initialPaymentTodos?: PaymentTodoDto[];
+}
+
+const MONTH_FULL = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+function isValidMonthParam(m: string | null | undefined, maxMonth: string): m is string {
+  return Boolean(m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m) && m <= maxMonth);
+}
+
+function getPreviousMonthInfo(month: string): { prevMonth: string; prevLabel: string } {
+  const [y, m] = month.split("-").map(Number);
+  const prevYear = m === 1 ? y - 1 : y;
+  const prevM = m === 1 ? 12 : m - 1;
+  const prevMonth = `${prevYear}-${String(prevM).padStart(2, "0")}`;
+  const prevLabel = prevYear === y ? MONTH_FULL[prevM - 1] : `${MONTH_FULL[prevM - 1]} ${prevYear}`;
+  return { prevMonth, prevLabel };
 }
 
 export function MoneyClient({
   initialSummary,
   initialDays,
   initialHasMoreSpending,
+  initialMonth,
   initialMoneyOverview = DEFAULT_MONEY_OVERVIEW,
   initialPaymentTodos = [],
 }: MoneyClientProps) {
   const searchParams = useSearchParams();
   const monthParam = searchParams.get("month");
+
+  const today = todayIn(new Date(), APP_TIMEZONE);
+  const currentMonth = today.slice(0, 7);
 
   const tabParam = searchParams.get("tab");
   const urlTab: "spending" | "ious" | "topay" =
@@ -80,17 +103,6 @@ export function MoneyClient({
     setActiveTab(urlTab);
   }
 
-  useEffect(() => {
-    const handlePopState = () => {
-      const url = new URL(window.location.href);
-      const param = url.searchParams.get("tab");
-      const nextTab = param === "ious" ? "ious" : param === "topay" ? "topay" : "spending";
-      setActiveTab(nextTab);
-    };
-    window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
-  }, []);
-
   // ─── SPENDING STATE ───
   const [summary, setSummary] = useState<SpendingSummaryDto>(initialSummary);
   const [days, setDays] = useState<SpendingDayGroupDto[]>(initialDays);
@@ -100,9 +112,15 @@ export function MoneyClient({
   const [loadingMoreSpending, setLoadingMoreSpending] = useState(false);
   const [loadingMonth, setLoadingMonth] = useState(false);
   const [budgetDialogOpen, setBudgetDialogOpen] = useState(false);
-  const [viewedMonth, setViewedMonth] = useState<string | undefined>(
-    monthParam ?? undefined
-  );
+  const [viewedMonth, setViewedMonth] = useState<string>(() => {
+    if (initialMonth && isValidMonthParam(initialMonth, currentMonth)) {
+      return initialMonth;
+    }
+    if (isValidMonthParam(monthParam, currentMonth)) {
+      return monthParam;
+    }
+    return currentMonth;
+  });
   const [searchQuery, setSearchQuery] = useState("");
   const [searchMatchCount, setSearchMatchCount] = useState<number | undefined>();
   const [searchMatchTotal, setSearchMatchTotal] = useState<number | undefined>();
@@ -110,6 +128,29 @@ export function MoneyClient({
 
   const quickSpendRef = useRef<QuickSpendRef>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const wasSearchingRef = useRef(false);
+
+  const buildMoneyUrl = (tab: "spending" | "ious" | "topay", month: string) => {
+    const params = new URLSearchParams();
+    if (tab !== "spending") params.set("tab", tab);
+    if (month !== currentMonth) params.set("month", month);
+    const qs = params.toString();
+    return qs ? `/money?${qs}` : "/money";
+  };
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const url = new URL(window.location.href);
+      const param = url.searchParams.get("tab");
+      const nextTab = param === "ious" ? "ious" : param === "topay" ? "topay" : "spending";
+      setActiveTab(nextTab);
+      const mParam = url.searchParams.get("month");
+      const nextMonth = isValidMonthParam(mParam, currentMonth) ? mParam : currentMonth;
+      setViewedMonth(nextMonth);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [currentMonth]);
 
   // ─── IOUS STATE ───
   const [moneyOverview, setMoneyOverview] =
@@ -134,7 +175,6 @@ export function MoneyClient({
   const [todoDialogOpen, setTodoDialogOpen] = useState(false);
   const [editingTodo, setEditingTodo] = useState<PaymentTodoDto | null>(null);
 
-  const today = todayIn(new Date(), APP_TIMEZONE);
   const openTodoCount = paymentTodos.filter((t) => !t.paidOn).length;
 
   // Sync state when props change
@@ -209,13 +249,16 @@ export function MoneyClient({
   const isSearching = Boolean(searchQuery.trim());
   useEffect(() => {
     if (!isSearching) {
+      if (!wasSearchingRef.current) {
+        return;
+      }
+      wasSearchingRef.current = false;
       Promise.resolve().then(() => {
         setSearchMatchCount(undefined);
         setSearchMatchTotal(undefined);
       });
       // Reload normal list for viewedMonth
-      const monthQuery = viewedMonth ? `?month=${viewedMonth}` : "";
-      fetch(`/api/spending${monthQuery}`, { cache: "no-store" })
+      fetch(`/api/spending?month=${viewedMonth}`, { cache: "no-store" })
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
           if (data) {
@@ -227,6 +270,7 @@ export function MoneyClient({
       return;
     }
 
+    wasSearchingRef.current = true;
     const timer = setTimeout(async () => {
       try {
         const res = await fetch(
@@ -287,22 +331,32 @@ export function MoneyClient({
   const handleTabChange = (id: string) => {
     const next = id === "ious" ? "ious" : id === "topay" ? "topay" : "spending";
     setActiveTab(next);
-    const nextUrl =
-      next === "spending"
-        ? (viewedMonth ? `/money?month=${viewedMonth}` : "/money")
-        : `/money?tab=${next}${viewedMonth ? `&month=${viewedMonth}` : ""}`;
-    window.history.replaceState(null, "", nextUrl);
+    window.history.replaceState(null, "", buildMoneyUrl(next, viewedMonth));
   };
 
   // ─── SPENDING HANDLERS ───
 
+  const refreshViewedSummary = async (
+    targetMonth: string,
+    fallbackSummary?: SpendingSummaryDto
+  ) => {
+    if (targetMonth === currentMonth && fallbackSummary) {
+      setSummary(fallbackSummary);
+      return;
+    }
+    const sumRes = await fetch(`/api/spending/summary?month=${targetMonth}`, {
+      cache: "no-store",
+    });
+    if (sumRes.ok) {
+      setSummary(await sumRes.json());
+    } else if (fallbackSummary) {
+      setSummary(fallbackSummary);
+    }
+  };
+
   const handleSelectMonth = async (month: string) => {
     setViewedMonth(month);
-    const nextUrl =
-      activeTab === "spending"
-        ? `/money?month=${month}`
-        : `/money?tab=${activeTab}&month=${month}`;
-    window.history.replaceState(null, "", nextUrl);
+    window.history.replaceState(null, "", buildMoneyUrl(activeTab, month));
     setLoadingMonth(true);
     try {
       const [sumRes, daysRes] = await Promise.all([
@@ -337,11 +391,20 @@ export function MoneyClient({
     }
 
     const data = await res.json();
-    setSummary(data.summary || data);
+    const targetDay = input.spentOn || today;
+    const targetMonth = targetDay.slice(0, 7);
 
-    // Refresh days list
-    const monthQuery = viewedMonth ? `?month=${viewedMonth}` : "";
-    const refreshRes = await fetch(`/api/spending${monthQuery}`, { cache: "no-store" });
+    if (targetMonth !== viewedMonth) {
+      setViewedMonth(targetMonth);
+      window.history.replaceState(null, "", buildMoneyUrl(activeTab, targetMonth));
+    }
+
+    await refreshViewedSummary(targetMonth, data.summary || data);
+
+    // Refresh days list for targetMonth
+    const refreshRes = await fetch(`/api/spending?month=${targetMonth}`, {
+      cache: "no-store",
+    });
     if (refreshRes.ok) {
       const daysData = await refreshRes.json();
       setDays(daysData.days);
@@ -352,7 +415,6 @@ export function MoneyClient({
       input.category.charAt(0).toUpperCase() + input.category.slice(1);
     showToast(`Added ${formatTaka(input.amount)} · ${catLabel}`);
 
-    const targetDay = input.spentOn || today;
     setExpandedDays((prev) => {
       const next = new Set(prev);
       next.add(targetDay);
@@ -395,13 +457,15 @@ export function MoneyClient({
     }
 
     const data = await res.json();
-    setSummary(data.summary || data);
+    await refreshViewedSummary(viewedMonth, data.summary || data);
 
-    const monthQuery = viewedMonth ? `?month=${viewedMonth}` : "";
-    const refreshRes = await fetch(`/api/spending${monthQuery}`, { cache: "no-store" });
+    const refreshRes = await fetch(`/api/spending?month=${viewedMonth}`, {
+      cache: "no-store",
+    });
     if (refreshRes.ok) {
       const daysData = await refreshRes.json();
       setDays(daysData.days);
+      setHasMoreSpending(daysData.hasMore);
     }
 
     showToast("Updated spend");
@@ -417,13 +481,15 @@ export function MoneyClient({
     }
 
     const data = await res.json();
-    setSummary(data.summary || data);
+    await refreshViewedSummary(viewedMonth, data.summary || data);
 
-    const monthQuery = viewedMonth ? `?month=${viewedMonth}` : "";
-    const refreshRes = await fetch(`/api/spending${monthQuery}`, { cache: "no-store" });
+    const refreshRes = await fetch(`/api/spending?month=${viewedMonth}`, {
+      cache: "no-store",
+    });
     if (refreshRes.ok) {
       const daysData = await refreshRes.json();
       setDays(daysData.days);
+      setHasMoreSpending(daysData.hasMore);
     }
 
     showToast("Deleted spend");
@@ -437,9 +503,8 @@ export function MoneyClient({
 
     setLoadingMoreSpending(true);
     try {
-      const monthParamStr = viewedMonth ? `&month=${viewedMonth}` : "";
       const res = await fetch(
-        `/api/spending?before=${lastDayGroup.day}${monthParamStr}`,
+        `/api/spending?before=${lastDayGroup.day}&month=${viewedMonth}`,
         { cache: "no-store" }
       );
       if (res.ok) {
@@ -464,7 +529,7 @@ export function MoneyClient({
     }
 
     const data = await res.json();
-    setSummary(data.summary || data);
+    await refreshViewedSummary(viewedMonth, data.summary || data);
 
     if (budget === null) {
       showToast("Removed monthly budget");
@@ -860,31 +925,72 @@ export function MoneyClient({
     );
   };
 
-  // Calculate today's spend count
+  // Calculate today's spend count & previous month metadata
   const todayGroup = days.find((d) => d.day === today);
-  const todayCount = todayGroup ? todayGroup.expenses.length : 0;
+  const todayCount = summary.todayCount ?? (todayGroup ? todayGroup.expenses.length : 0);
+
+  const { prevMonth: prevMonthStr, prevLabel: prevMonthLabel } =
+    getPreviousMonthInfo(viewedMonth);
+  const canGoPrevMonth = Boolean(
+    summary.firstMonth && prevMonthStr >= summary.firstMonth
+  );
+
+  const tabItems = [
+    { id: "spending", label: "Spending" },
+    { id: "ious", label: "IOUs" },
+    {
+      id: "topay",
+      label: "To pay",
+      count: openTodoCount > 0 ? openTodoCount : undefined,
+    },
+  ];
+
+  const renderMoneyMenuItems = () => (
+    <>
+      <DropdownMenuItem asChild>
+        <a
+          href="/api/export/spending.csv"
+          download
+          className="flex items-center gap-2 cursor-pointer"
+        >
+          <Download className="w-4 h-4 text-[var(--ink-3)]" />
+          Export spending (CSV)
+        </a>
+      </DropdownMenuItem>
+      <DropdownMenuItem asChild>
+        <a
+          href="/api/export/ious.csv"
+          download
+          className="flex items-center gap-2 cursor-pointer"
+        >
+          <Download className="w-4 h-4 text-[var(--ink-3)]" />
+          Export IOUs (CSV)
+        </a>
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        onClick={() => setImportDialogOpen(true)}
+        className="flex items-center gap-2 cursor-pointer"
+      >
+        <ClipboardPaste className="w-4 h-4 text-[var(--ink-3)]" />
+        Import IOUs from notes
+      </DropdownMenuItem>
+    </>
+  );
 
   return (
     <div className="page flex-1 max-w-[1200px] mx-auto w-full p-3 sm:px-6 sm:py-6 relative">
       {loadingMonth && (
         <div className="absolute top-0 left-0 right-0 h-0.5 bg-accent animate-pulse z-30" />
       )}
-      {/* Header */}
+      {/* Desktop Header */}
       <div className="page-head flex flex-wrap items-center gap-4 mb-6">
         <h1 className="text-[var(--text-2xl)] font-bold font-display tracking-tight text-[var(--ink)]">
           Money
         </h1>
 
         <Segmented
-          items={[
-            { id: "spending", label: "Spending" },
-            { id: "ious", label: "IOUs" },
-            {
-              id: "topay",
-              label: "To pay",
-              count: openTodoCount > 0 ? openTodoCount : undefined,
-            },
-          ]}
+          items={tabItems}
           value={activeTab}
           onChange={handleTabChange}
         />
@@ -945,37 +1051,67 @@ export function MoneyClient({
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-52">
-              <DropdownMenuItem asChild>
-                <a
-                  href="/api/export/spending.csv"
-                  download
-                  className="flex items-center gap-2 cursor-pointer"
-                >
-                  <Download className="w-4 h-4 text-[var(--ink-3)]" />
-                  Export spending (CSV)
-                </a>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <a
-                  href="/api/export/ious.csv"
-                  download
-                  className="flex items-center gap-2 cursor-pointer"
-                >
-                  <Download className="w-4 h-4 text-[var(--ink-3)]" />
-                  Export IOUs (CSV)
-                </a>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onClick={() => setImportDialogOpen(true)}
-                className="flex items-center gap-2 cursor-pointer"
-              >
-                <ClipboardPaste className="w-4 h-4 text-[var(--ink-3)]" />
-                Import IOUs from notes
-              </DropdownMenuItem>
+              {renderMoneyMenuItems()}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+      </div>
+
+      {/* Mobile Tab Switcher & Action Bar */}
+      <div className="md:hidden flex flex-col gap-2.5 mb-3">
+        <div className="flex items-center gap-2">
+          <Segmented
+            block
+            className="flex-1 min-w-0"
+            items={tabItems}
+            value={activeTab}
+            onChange={handleTabChange}
+          />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="iconbtn w-10 h-10 border border-[var(--line-strong)] bg-[var(--surface)] rounded-[var(--radius-sm)] flex-none text-[var(--ink-2)] hover:text-[var(--ink)]"
+                aria-label="Money menu"
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              {renderMoneyMenuItems()}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+
+        {activeTab === "topay" && (
+          <button
+            type="button"
+            onClick={() => {
+              setEditingTodo(null);
+              setTodoDialogOpen(true);
+            }}
+            className="btn btn-primary w-full justify-center h-11 text-[var(--text-sm)] font-semibold"
+          >
+            <Plus className="w-4 h-4" />
+            Add payment
+          </button>
+        )}
+
+        {activeTab === "ious" && (
+          <button
+            type="button"
+            onClick={() => {
+              setPrefilledPersonName("");
+              setPrefilledPerson(null);
+              setEditingEntry(null);
+              setEntryDialogOpen(true);
+            }}
+            className="btn btn-primary w-full justify-center h-11 text-[var(--text-sm)] font-semibold"
+          >
+            <Plus className="w-4 h-4" />
+            Add entry
+          </button>
+        )}
       </div>
 
       {activeTab === "spending" && (
@@ -1013,6 +1149,13 @@ export function MoneyClient({
                 expandedDays={expandedDays}
                 onToggleDay={handleToggleDay}
                 onToggleAllDays={handleToggleAllDays}
+                hasAnyExpenses={Boolean(summary.firstMonth)}
+                viewedMonth={viewedMonth}
+                currentMonth={currentMonth}
+                monthLabel={summary.monthLabel}
+                prevMonth={canGoPrevMonth ? prevMonthStr : null}
+                prevMonthLabel={canGoPrevMonth ? prevMonthLabel : null}
+                onSelectMonth={handleSelectMonth}
               />
             </section>
 
